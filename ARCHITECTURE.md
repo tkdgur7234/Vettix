@@ -39,7 +39,7 @@ Vettix/
 │   │   │   ├── bq_client.py       # BigQuery 클라이언트 초기화 및 테이블 자동 생성(DDL)
 │   │   │   └── repository.py      # BigQuery 파라미터화 쿼리 조회 및 적재(Append-Only)
 │   │   ├── services/
-│   │   │   ├── yfinance_tool.py   # 주가/거래량/재무/뉴스 조회 및 비거래일 날짜 보정(Snap) 도구
+│   │   │   ├── yfinance_tool.py   # 주가/거래량/재무/뉴스 조회, 차트 기간·변곡점 추출 및 비거래일 날짜 보정(Snap) 도구
 │   │   │   └── grounding.py       # Gemini Google Search Grounding 수집 함수
 │   │   ├── agents/
 │   │   │   ├── base.py            # google-genai 클라이언트, Structured Output, 재시도/로깅 래퍼
@@ -99,7 +99,7 @@ google-genai>=2.34,<3
 google-cloud-bigquery>=3.26,<4
 google-auth>=2,<3
 httpx[socks]>=0.27,<1
-yfinance>=0.2.50,<1
+yfinance>=1.8.0
 pandas>=2.2,<3
 tzdata
 ```
