@@ -1,0 +1,431 @@
+{
+  "project": "Vettix",
+  "phase": "design_and_subagent_setup",
+  "runtime": {
+    "python": "3.12",
+    "backend_framework": "FastAPI",
+    "frontend_stack": [
+      "Vanilla JS",
+      "Tailwind Play CDN",
+      "lightweight-charts@4.2.1"
+    ],
+    "lightweight_charts_cdn": "https://unpkg.com/lightweight-charts@4.2.1/dist/lightweight-charts.standalone.production.js",
+    "quant_libraries": [
+      "yfinance",
+      "pandas"
+    ],
+    "ai_sdk": "google-genai",
+    "ai_auth_mode": "developer_api_key",
+    "grounding": "Google Search Grounding",
+    "structured_output": "Pydantic v2 response_schema",
+    "models": {
+      "flash": "gemini-3.5-flash-lite",
+      "pro": "gemini-4-neon"
+    },
+    "forbidden_dependencies": [
+      "google-generativeai",
+      "opentelemetry (arbitrary version pinning forbidden)"
+    ],
+    "database": {
+      "provider": "Google BigQuery",
+      "location": "asia-northeast3",
+      "write_mode": "append_only_insert",
+      "parameterized_queries_required": true,
+      "tables": [
+        "stock_audits",
+        "agent_logs"
+      ]
+    },
+    "timezone_reference": "America/New_York"
+  },
+  "deployment": {
+    "architecture": "single_cloud_run_service",
+    "serving_mode": "fastapi_api_and_static_frontend_index_html",
+    "base_image": "python:3.12-slim",
+    "dockerfile_path": "Dockerfile",
+    "cloud_run_service_name": "vettix",
+    "region": "asia-northeast3",
+    "cloud_run_service_url": null,
+    "deployed": false
+  },
+  "roles": [
+    {
+      "id": "data-quant",
+      "definition_file": ".agents/agents/data-quant.md",
+      "depends_on": [],
+      "inputs": [
+        "PRD.md",
+        "ARCHITECTURE.md",
+        "RULES.md",
+        "AGENTS.md",
+        "contracts/system_contract.json",
+        "backend/app/schemas.py",
+        "backend/app/exceptions.py",
+        "backend/app/services/yfinance_tool.py",
+        "backend/app/db/bq_client.py",
+        "backend/app/db/repository.py"
+      ],
+      "outputs": [
+        "yfinance OHLCV(60 trading days), quant_snapshot, ticker_news collection contract",
+        "INVALID_TICKER gatekeeper criteria (missing recent 20 trading days)",
+        "None preservation contract for missing financial values",
+        "US Eastern Time (ET) non-trading-day snapped_date and unmapped_evidences separation contract",
+        "BigQuery Append-Only schema (stock_audits, agent_logs) and parameterized query review"
+      ]
+    },
+    {
+      "id": "backend-agents",
+      "definition_file": ".agents/agents/backend-agents.md",
+      "depends_on": [
+        "data-quant"
+      ],
+      "inputs": [
+        "PRD.md",
+        "ARCHITECTURE.md",
+        "RULES.md",
+        "AGENTS.md",
+        "contracts/system_contract.json",
+        "data-quant review outputs",
+        "backend/app/{main,config,exceptions,schemas}.py",
+        "backend/app/services/grounding.py",
+        "backend/app/agents/{base,catalyst,auditor,orchestrator}.py",
+        "backend/app/routers/{chart,analysis,metrics}.py",
+        "Dockerfile",
+        "requirements.txt",
+        ".env.example",
+        ".dockerignore"
+      ],
+      "outputs": [
+        "FastAPI unified API and static frontend/index.html serving contract",
+        "google-genai Developer API Key and Pydantic response_schema boundary review",
+        "Catalyst(Flash) and Auditor(Pro) pipeline with max-1 dynamic reinvestigation loop review",
+        "Python URL cross-verification and asyncio.to_thread non-blocking review",
+        "SSE exception handling (event: error) and single Cloud Run (vettix) deployment review"
+      ]
+    },
+    {
+      "id": "frontend-chart",
+      "definition_file": ".agents/agents/frontend-chart.md",
+      "depends_on": [
+        "backend-agents"
+      ],
+      "inputs": [
+        "PRD.md",
+        "ARCHITECTURE.md",
+        "RULES.md",
+        "AGENTS.md",
+        "contracts/system_contract.json",
+        "data-quant and backend-agents review outputs",
+        "frontend/index.html",
+        "backend/app/schemas.py",
+        "backend/app/routers/{chart,analysis}.py"
+      ],
+      "outputs": [
+        "Single frontend/index.html (Vanilla JS + Tailwind Play CDN + lightweight-charts@4.2.1) review",
+        "Two-stage rendering flow (/api/v1/chart/{ticker} -> EventSource SSE -> ascending time setMarkers)",
+        "Marker color mapping, non-trading-day badge (original_date, non_trading_note), and bottom card highlight interaction review",
+        "Relative API path enforcement and 7 UI states with fixed investment disclaimer review"
+      ]
+    },
+    {
+      "id": "sentinel",
+      "definition_file": ".agents/agents/sentinel.md",
+      "depends_on": [
+        "frontend-chart"
+      ],
+      "inputs": [
+        "PRD.md",
+        "ARCHITECTURE.md",
+        "RULES.md",
+        "AGENTS.md",
+        "contracts/system_contract.json",
+        ".agents/agents/*.md",
+        "data-quant, backend-agents, and frontend-chart review outputs",
+        ".gitignore",
+        ".dockerignore",
+        ".env.example",
+        "Dockerfile",
+        "requirements.txt",
+        "backend/app/**/*.py",
+        "frontend/index.html",
+        "docs/outputs/design_review.md"
+      ],
+      "outputs": [
+        "Cross-document and schema conflict audit",
+        "Secret and credential exposure prevention audit (.env, .venv/, *.json except !contracts/*.json)",
+        "BigQuery parameterized query SQL injection prevention audit",
+        "No-mock, no-unverified-claims, URL/numeric hallucination, and investment disclaimer compliance audit",
+        "Tri-state verification report (PASS / BLOCKED / 미검증)"
+      ]
+    }
+  ],
+  "invariants": [
+    {
+      "id": "no_mock_data",
+      "rule": "합성(Mock)·더미·하드코딩 데이터를 yfinance, Gemini API, BigQuery의 실제 응답처럼 출력하거나 보고하지 않는다. 호출 실패 시 에러 원인을 그대로 보고한다."
+    },
+    {
+      "id": "no_unverified_success_claims",
+      "rule": "직접 확인할 수 없는 UI 상태, 미호출 서브에이전트·외부 API, 미배포 상태를 성공 또는 완료로 단정하지 않으며, 실제 invoke_subagent 실행과 모의 역할 분석을 엄격히 구분한다."
+    },
+    {
+      "id": "no_legacy_project_code_reuse",
+      "rule": "이전 타 프로젝트(TrueBuy 등)의 코드·서버·프롬프트를 복사하거나 재사용하지 않고 Vettix SSOT 문서 기준으로 신규 설계·구현한다."
+    },
+    {
+      "id": "preserve_none_for_missing_financials",
+      "rule": "yfinance 재무제표 결측치는 절대 0으로 치환하지 않고 None(JSON null)으로 유지하며, LLM 프롬프트에는 '데이터 확인 불가'로 전달한다."
+    },
+    {
+      "id": "gatekeeper_invalid_ticker_20_trading_days",
+      "rule": "Step 0 Python Gatekeeper는 티커를 대문자로 정규화하고 최근 20거래일 데이터가 존재하지 않으면 LLM 호출 없이 즉시 INVALID_TICKER로 차단한다."
+    },
+    {
+      "id": "python_url_cross_verification",
+      "rule": "auditor.py는 LLM이 인용한 모든 URL이 yfinance ticker_news 또는 Google Search Grounding grounding_chunks에 실존하는지 Python 코드로 교차 검증하고, 미존재 URL은 제거하거나 재조사 트리거로 넘긴다."
+    },
+    {
+      "id": "max_one_reinvestigation_loop",
+      "rule": "orchestrator.py의 조건부 동적 재조사 루프는 최대 1회로 제한하며, 재조사 후에도 공식 근거가 없으면 '확인된 공식 재료 없음 (투기적 수급 가능성)'으로 확정한다."
+    },
+    {
+      "id": "pin_lightweight_charts_4_2_1",
+      "rule": "frontend/index.html은 TradingView lightweight-charts@4.2.1 CDN을 명시적으로 고정하고, candlestickSeries.setMarkers 호출 전 모든 마커를 time(snapped_date) 오름차순으로 정렬한다."
+    },
+    {
+      "id": "relative_api_paths_only",
+      "rule": "프론트엔드 JS는 http://localhost:8000 등 절대 호스트를 하드코딩하지 않고 상대 경로(/api/v1/...)만 호출하며, 마커 클릭 시 복잡한 좌표 팝업 대신 하단 이벤트 상세 카드로 스크롤·하이라이트한다."
+    },
+    {
+      "id": "non_trading_day_snap_and_unmapped_separation",
+      "rule": "미국 동부시간(ET, America/New_York) 기준 주말·공휴일 비거래일 이벤트는 차트의 직후 거래일(snapped_date)로 보정하되 original_date, is_non_trading_day=true, non_trading_note를 반드시 유지하며, 차트 마지막 거래일 이후 직후 거래일이 미도래한 비거래일 최신 뉴스와 날짜 미확인 자료는 unmapped_evidences로 분리한다."
+    },
+    {
+      "id": "async_to_thread_and_parameterized_bq_queries",
+      "rule": "동기 라이브러리(yfinance, google-cloud-bigquery)는 FastAPI async def 내부에서 반드시 await asyncio.to_thread(...)로 감싸고, 모든 BigQuery 조회는 bigquery.QueryJobConfig(query_parameters=[...]) 파라미터화 쿼리를 강제한다."
+    },
+    {
+      "id": "security_logging_and_graceful_failure",
+      "rule": ".gitignore와 .dockerignore에서 .env, .venv/, *.json(단 !contracts/*.json 예외)을 차단하고, 모든 예외는 '[모듈명] [에러유형] [상세내용]'으로 로깅하며, SSE 제너레이터 예외 시 event: error 전송 후 안전 종료하고, BigQuery 적재 실패 시 로그만 남기고 최종 리포트는 정상 반환한다."
+    },
+    {
+      "id": "no_investment_advice_and_fixed_disclaimer",
+      "rule": "매수/매도 투자 자문 및 목표주가 제시를 금지하고 재료 확인 여부·리스크 등급만 제공하며, 화면 하단에 투자 책임 면책 문구를 고정 표시한다."
+    }
+  ],
+  "api_contract": {
+    "relative_path_only": true,
+    "endpoints": [
+      {
+        "method": "GET",
+        "path": "/",
+        "purpose": "정적 웹 UI(frontend/index.html) 통합 서빙",
+        "path_params": {},
+        "query_params": {},
+        "responses": {
+          "200": {
+            "content_type": "text/html",
+            "body": "frontend/index.html"
+          }
+        },
+        "error_codes": []
+      },
+      {
+        "method": "GET",
+        "path": "/api/v1/chart/{ticker}",
+        "purpose": "1단계 렌더링용 일간 캔들스틱·거래량 차트, 핵심 정량 지표, 티커 뉴스 즉시 응답",
+        "path_params": {
+          "ticker": {
+            "type": "string",
+            "required": true,
+            "normalization": "uppercase",
+            "domain": "US_EQUITY_NYSE_NASDAQ"
+          }
+        },
+        "query_params": {},
+        "responses": {
+          "200": {
+            "content_type": "application/json",
+            "fields": {
+              "ticker": "string",
+              "ohlcv": {
+                "type": "array",
+                "target_trading_days": 60,
+                "item_fields": {
+                  "time": "string (YYYY-MM-DD)",
+                  "open": "number",
+                  "high": "number",
+                  "low": "number",
+                  "close": "number",
+                  "volume": "number"
+                }
+              },
+              "quant_snapshot": {
+                "type": "object",
+                "missing_value_policy": "null (never 0)",
+                "fields": {
+                  "price_change_pct": "number | null",
+                  "volume_ratio": "number | null",
+                  "market_cap": "number | null",
+                  "cash": "number | null",
+                  "debt": "number | null",
+                  "net_income": "number | null",
+                  "peak_date": "string (YYYY-MM-DD) | null"
+                }
+              },
+              "ticker_news": {
+                "type": "array",
+                "item_type": "object"
+              }
+            }
+          },
+          "400": {
+            "content_type": "application/json",
+            "fields": {
+              "code": "INVALID_TICKER",
+              "message": "string"
+            }
+          }
+        },
+        "error_codes": [
+          "INVALID_TICKER"
+        ]
+      },
+      {
+        "method": "GET",
+        "path": "/api/v1/analyze/stream",
+        "url_template": "/api/v1/analyze/stream?ticker={ticker}",
+        "purpose": "2단계 멀티 에이전트 분석 SSE 스트리밍 (브라우저 EventSource 호환)",
+        "transport": "text/event-stream",
+        "path_params": {},
+        "query_params": {
+          "ticker": {
+            "type": "string",
+            "required": true,
+            "normalization": "uppercase",
+            "domain": "US_EQUITY_NYSE_NASDAQ"
+          }
+        },
+        "sse_events": {
+          "progress": {
+            "fields": {
+              "step": "string",
+              "message": "string"
+            }
+          },
+          "result": {
+            "fields": {
+              "ticker": "string",
+              "risk_level": {
+                "type": "string",
+                "enum": [
+                  "LOW",
+                  "MODERATE",
+                  "HIGH_RISK",
+                  "SPECULATIVE"
+                ]
+              },
+              "summary_lines": "array<string>",
+              "catalysts": "array<object>",
+              "risks": "array<object>",
+              "chart_events": "array<chart_event_schema> (sorted ascending by snapped_date)",
+              "unmapped_evidences": "array<object>",
+              "reinvestigated": "boolean"
+            }
+          },
+          "error": {
+            "fields": {
+              "code": "string",
+              "message": "string"
+            }
+          }
+        },
+        "error_codes": [
+          "INVALID_TICKER",
+          "AGENT_EXECUTION_ERROR",
+          "STREAM_ERROR"
+        ]
+      },
+      {
+        "method": "GET",
+        "path": "/api/v1/metrics",
+        "purpose": "BigQuery agent_logs 기반 모델별 성능·품질 지표 집계 반환",
+        "path_params": {},
+        "query_params": {},
+        "responses": {
+          "200": {
+            "content_type": "application/json",
+            "fields": {
+              "avg_latency_ms_by_model": "object",
+              "json_valid_rate": "number",
+              "reinvestigation_rate": "number"
+            }
+          }
+        },
+        "error_codes": [
+          "METRICS_QUERY_ERROR"
+        ]
+      }
+    ]
+  },
+  "chart_event_schema": {
+    "timezone": "America/New_York",
+    "sorting": {
+      "field": "snapped_date",
+      "marker_time_field": "time",
+      "order": "ascending",
+      "enforce_before_set_markers": true
+    },
+    "non_trading_day_policy": {
+      "snap_target": "next_trading_day_in_ohlcv",
+      "unmapped_routing": "Move future non-trading-day events without an available next trading day in ohlcv and undated evidence to unmapped_evidences"
+    },
+    "marker_color_mapping": {
+      "OFFICIAL": "green",
+      "ANALYST_MEDIA": null,
+      "RUMOR_THEME": "yellow",
+      "OFFICIAL_RISK": "red"
+    },
+    "required_fields": {
+      "snapped_date": {
+        "type": "string",
+        "format": "YYYY-MM-DD",
+        "description": "보정된 차트 거래일 (lightweight-charts setMarkers의 time 값에 매핑)"
+      },
+      "original_date": {
+        "type": "string",
+        "format": "YYYY-MM-DD",
+        "description": "미국 동부시간(ET) 기준 원래 이벤트 발생일"
+      },
+      "is_non_trading_day": {
+        "type": "boolean",
+        "description": "원래 발생일이 주말·미국 시장 공휴일 등 비거래일인지 여부"
+      },
+      "non_trading_note": {
+        "type": [
+          "string",
+          "null"
+        ],
+        "description": "비거래일 보정 안내 문구 (비거래일인 경우 문자열, 거래일인 경우 null)",
+        "example": "주말/비거래일 발생 → 직후 거래일 표기"
+      },
+      "event_type": {
+        "type": "string",
+        "enum": [
+          "OFFICIAL",
+          "ANALYST_MEDIA",
+          "RUMOR_THEME",
+          "OFFICIAL_RISK"
+        ]
+      },
+      "label": {
+        "type": "string",
+        "description": "차트 마커 및 하단 상세 카드에 표시할 이벤트 요약 라벨"
+      },
+      "url": {
+        "type": "string",
+        "description": "Python 교차 검증을 통과한 실존 출처 URL (yfinance ticker_news 또는 Grounding grounding_chunks 출처)"
+      }
+    }
+  }
+}
