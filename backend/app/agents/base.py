@@ -1,8 +1,10 @@
-"""2-Pass Structured Output 전용 Gemini 에이전트 호출 래퍼 및 EvidenceCatalog.
+"""2-Pass Structured Output 전용 Gemini 에이전트 호출 래퍼, 429 백오프 및 EvidenceCatalog.
 
 - Phase 1 실검증 게이트 결과에 따라 검색 도구(GoogleSearch)와 Pydantic response_schema를
   단일 호출에 결합하지 않는다.
 - async def 경계에서 asyncio.to_thread(...)로 동기 SDK 및 BigQuery 로깅을 비동기 격리한다.
+- 429 RESOURCE_EXHAUSTED / 503 일시 오류 시 지수 백오프 + 지터로 비동기 재시도한다.
+- ThinkingConfig(thinking_budget=...) 적용 시 모델 비호환 오류가 발생하면 기본 설정으로 폴백한다.
 - ValidationError / JSONDecodeError 발생 시 agent_logs(json_valid=False) 기록 후 최대 1회 재호출한다.
 """
 
@@ -11,8 +13,9 @@ from __future__ import annotations
 import asyncio
 import json
 import logging
+import random
 import time
-from collections.abc import Sequence
+from collections.abc import Callable, Sequence
 from dataclasses import dataclass
 from typing import Any, Generic, Literal, TypeVar
 from urllib.parse import urlparse
@@ -29,6 +32,105 @@ from backend.app.schemas import GroundingChunk, GroundingResult, TickerNewsItem
 logger = logging.getLogger(__name__)
 
 T = TypeVar("T", bound=BaseModel)
+R = TypeVar("R")
+
+DEFAULT_RATE_LIMIT_MAX_RETRIES = 3
+DEFAULT_RATE_LIMIT_BASE_DELAY_SEC = 2.0
+
+
+def truncate_text(text: str, max_chars: int = 2200) -> str:
+    """장문 컨텍스트를 지정 글자 수 이내로 안전하게 축약한다."""
+    cleaned = (text or "").strip()
+    if len(cleaned) <= max_chars:
+        return cleaned
+    return cleaned[:max_chars].rstrip() + " ... (이하 축약)"
+
+
+def _extract_http_status(exc: Exception) -> int | None:
+    """google-genai 예외 또는 원인 예외에서 HTTP 상태 코드를 추출한다."""
+    for candidate in (exc, getattr(exc, "__cause__", None)):
+        if candidate is None:
+            continue
+        for attr in ("code", "status_code"):
+            val = getattr(candidate, attr, None)
+            if isinstance(val, int):
+                return val
+    return None
+
+
+def is_rate_limit_or_transient_error(exc: Exception) -> bool:
+    """429(RESOURCE_EXHAUSTED) 또는 503 일시 과부하 오류 여부를 판별한다."""
+    status = _extract_http_status(exc)
+    if status in (429, 503):
+        return True
+    msg = f"{type(exc).__name__} {exc}".lower()
+    return any(
+        token in msg
+        for token in (
+            "429",
+            "resource_exhausted",
+            "resource exhausted",
+            "too many requests",
+            "rate limit",
+            "503",
+            "service unavailable",
+            "overloaded",
+        )
+    )
+
+
+def is_thinking_config_unsupported_error(exc: Exception) -> bool:
+    """ThinkingConfig / thinking_budget 비호환 오류 여부를 판별한다."""
+    if is_rate_limit_or_transient_error(exc):
+        return False
+    status = _extract_http_status(exc)
+    if status in (401, 403):
+        return False
+    msg = f"{type(exc).__name__} {exc}".lower()
+    if any(
+        token in msg
+        for token in (
+            "thinking",
+            "thinking_budget",
+            "thinkingbudget",
+            "thinking_config",
+            "thinkingconfig",
+            "include_thoughts",
+            "budget",
+        )
+    ):
+        return True
+    return status == 400 and ("invalid_argument" in msg or "invalid argument" in msg)
+
+
+async def run_with_rate_limit_backoff(
+    func: Callable[..., R],
+    *args: Any,
+    module: str = "base",
+    op_name: str = "gemini_call",
+    max_retries: int = DEFAULT_RATE_LIMIT_MAX_RETRIES,
+    base_delay_sec: float = DEFAULT_RATE_LIMIT_BASE_DELAY_SEC,
+    **kwargs: Any,
+) -> R:
+    """동기 SDK 호출을 asyncio.to_thread로 격리 실행하며 429/503 시 지수 백오프 재시도한다."""
+    for attempt in range(max_retries + 1):
+        try:
+            return await asyncio.to_thread(func, *args, **kwargs)
+        except Exception as exc:
+            if attempt < max_retries and is_rate_limit_or_transient_error(exc):
+                delay = base_delay_sec * (2**attempt) + random.uniform(0.15, 0.65)
+                logger.warning(
+                    format_log_error(
+                        module,
+                        "RateLimitBackoff",
+                        f"op={op_name} attempt={attempt + 1}/{max_retries} "
+                        f"delay={delay:.2f}s ({type(exc).__name__}: {exc})",
+                    )
+                )
+                await asyncio.sleep(delay)
+                continue
+            raise
+    raise RuntimeError("unreachable")
 
 
 @dataclass(frozen=True)
@@ -103,15 +205,36 @@ class EvidenceCatalog:
     def __len__(self) -> int:
         return len(self._entries)
 
-    def format_for_prompt(self) -> str:
-        """Pass 2 LLM 프롬프트용 근거 목록 문자열(긴 리다이렉트 URL 대신 evidence_id 제공)."""
+    def format_for_prompt(self, *, max_items: int = 20) -> str:
+        """Pass 2 LLM 프롬프트용 근거 목록 문자열(최대 max_items건으로 축약, 검증 맵은 전수 유지)."""
         if not self._entries:
             return "(수집된 외부 근거 자료 없음)"
+
+        grounding_entries = [e for e in self._entries.values() if e.source_type == "GROUNDING"]
+        news_entries = [e for e in self._entries.values() if e.source_type == "TICKER_NEWS"]
+
+        if max_items <= 0 or len(self._entries) <= max_items:
+            selected = [*grounding_entries, *news_entries]
+        else:
+            news_quota = min(len(news_entries), max(4, max_items // 3))
+            grounding_quota = min(len(grounding_entries), max_items - news_quota)
+            remaining = max_items - (grounding_quota + news_quota)
+            if remaining > 0:
+                extra_news = min(len(news_entries) - news_quota, remaining)
+                news_quota += extra_news
+                remaining -= extra_news
+            if remaining > 0:
+                extra_grounding = min(len(grounding_entries) - grounding_quota, remaining)
+                grounding_quota += extra_grounding
+            selected = [*grounding_entries[:grounding_quota], *news_entries[:news_quota]]
+
         lines: list[str] = []
-        for eid, entry in self._entries.items():
+        for entry in selected:
             date_part = f" | 발행일(ET): {entry.published_at_et}" if entry.published_at_et else ""
             domain_part = f" | 출처: {entry.domain}" if entry.domain else ""
-            lines.append(f"- [{eid}] ({entry.source_type}) {entry.title}{domain_part}{date_part}")
+            lines.append(
+                f"- [{entry.evidence_id}] ({entry.source_type}) {entry.title}{domain_part}{date_part}"
+            )
         return "\n".join(lines)
 
 
@@ -197,14 +320,18 @@ class GeminiAgentClient:
         ticker: str,
         system_instruction: str | None = None,
         max_retries: int = 1,
+        thinking_budget: int | None = None,
     ) -> StructuredCallResult[T]:
         """검색 도구 없이 response_schema 기반 Structured Output을 비동기 호출한다.
 
-        ValidationError 또는 JSONDecodeError 발생 시 agent_logs에 json_valid=False를 기록하고
-        최대 max_retries(기본 1회) 재호출한다.
+        - thinking_budget이 지정되면 ThinkingConfig를 적용하고, 모델 비호환 시 기본 설정으로 폴백한다.
+        - 429/503 일시 오류 시 지수 백오프 재시도를 수행한다.
+        - ValidationError 또는 JSONDecodeError 발생 시 agent_logs에 json_valid=False를 기록하고
+          최대 max_retries(기본 1회) 재호출한다.
         """
         current_prompt = prompt
         last_error: Exception | None = None
+        use_thinking_config = thinking_budget is not None and hasattr(types, "ThinkingConfig")
 
         for attempt in range(max_retries + 1):
             config_kwargs: dict[str, Any] = {
@@ -213,35 +340,83 @@ class GeminiAgentClient:
             }
             if system_instruction:
                 config_kwargs["system_instruction"] = system_instruction
+            if use_thinking_config and thinking_budget is not None:
+                config_kwargs["thinking_config"] = types.ThinkingConfig(
+                    thinking_budget=thinking_budget,
+                    include_thoughts=False,
+                )
 
             started = time.perf_counter()
             try:
-                response = await asyncio.to_thread(
+                response = await run_with_rate_limit_backoff(
                     self._client.models.generate_content,
                     model=model,
                     contents=current_prompt,
                     config=types.GenerateContentConfig(**config_kwargs),
+                    module="base",
+                    op_name=f"{agent_name}:{model}",
                 )
             except Exception as exc:
-                latency_ms = int((time.perf_counter() - started) * 1000)
-                detail = f"agent={agent_name} model={model} API 호출 실패: {exc}"
-                logger.error(format_log_error("base", exc, detail))
-                await self._log_agent_record(
-                    AgentLogRecord(
-                        analysis_id=analysis_id,
-                        ticker=ticker,
-                        agent_name=agent_name,
-                        model_version=model,
-                        latency_ms=latency_ms,
-                        token_count=None,
-                        retry_count=attempt,
-                        json_valid=False,
-                        error_message=f"{type(exc).__name__}: {exc}"[:500],
+                if use_thinking_config and is_thinking_config_unsupported_error(exc):
+                    logger.warning(
+                        format_log_error(
+                            "base",
+                            "ThinkingConfigFallback",
+                            f"agent={agent_name} model={model} thinking_budget={thinking_budget} "
+                            f"비호환 감지 — 기본 설정으로 폴백 ({type(exc).__name__}: {exc})",
+                        )
                     )
-                )
-                raise AgentExecutionError(
-                    f"[{agent_name}] 모델({model}) 호출 실패: {type(exc).__name__}: {exc}"
-                ) from exc
+                    use_thinking_config = False
+                    config_kwargs.pop("thinking_config", None)
+                    try:
+                        response = await run_with_rate_limit_backoff(
+                            self._client.models.generate_content,
+                            model=model,
+                            contents=current_prompt,
+                            config=types.GenerateContentConfig(**config_kwargs),
+                            module="base",
+                            op_name=f"{agent_name}:{model}:fallback",
+                        )
+                    except Exception as fallback_exc:
+                        latency_ms = int((time.perf_counter() - started) * 1000)
+                        detail = f"agent={agent_name} model={model} 폴백 API 호출 실패: {fallback_exc}"
+                        logger.error(format_log_error("base", fallback_exc, detail))
+                        await self._log_agent_record(
+                            AgentLogRecord(
+                                analysis_id=analysis_id,
+                                ticker=ticker,
+                                agent_name=agent_name,
+                                model_version=model,
+                                latency_ms=latency_ms,
+                                token_count=None,
+                                retry_count=attempt,
+                                json_valid=False,
+                                error_message=f"{type(fallback_exc).__name__}: {fallback_exc}"[:500],
+                            )
+                        )
+                        raise AgentExecutionError(
+                            f"[{agent_name}] 모델({model}) 호출 실패: {type(fallback_exc).__name__}: {fallback_exc}"
+                        ) from fallback_exc
+                else:
+                    latency_ms = int((time.perf_counter() - started) * 1000)
+                    detail = f"agent={agent_name} model={model} API 호출 실패: {exc}"
+                    logger.error(format_log_error("base", exc, detail))
+                    await self._log_agent_record(
+                        AgentLogRecord(
+                            analysis_id=analysis_id,
+                            ticker=ticker,
+                            agent_name=agent_name,
+                            model_version=model,
+                            latency_ms=latency_ms,
+                            token_count=None,
+                            retry_count=attempt,
+                            json_valid=False,
+                            error_message=f"{type(exc).__name__}: {exc}"[:500],
+                        )
+                    )
+                    raise AgentExecutionError(
+                        f"[{agent_name}] 모델({model}) 호출 실패: {type(exc).__name__}: {exc}"
+                    ) from exc
 
             latency_ms = int((time.perf_counter() - started) * 1000)
             token_count = _extract_token_count(response)

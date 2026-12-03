@@ -1,4 +1,4 @@
-"""Vettix 멀티 에이전트 2-Pass 오케스트레이터, 최대 1회 재조사 게이트, SSE 제너레이터 및 CLI 진입점.
+"""Vettix 멀티 에이전트 2-Pass 병렬 오케스트레이터, 최대 1회 재조사 게이트, SSE 제너레이터 및 CLI 진입점.
 
 실행 예시:
     python -m backend.app.agents.orchestrator "NVDA"
@@ -9,12 +9,14 @@ from __future__ import annotations
 import asyncio
 import json
 import logging
+import re
 import sys
 import time
 import uuid
-from collections.abc import AsyncGenerator, Mapping
-from dataclasses import dataclass
+from collections.abc import AsyncGenerator, Mapping, Sequence
+from dataclasses import dataclass, field
 from typing import Any
+from urllib.parse import urlsplit, urlunsplit
 
 from backend.app.agents.auditor import (
     AuditLLMOutput,
@@ -37,8 +39,11 @@ from backend.app.exceptions import (
 )
 from backend.app.schemas import (
     AnalysisResult,
+    ChartEvent,
+    EventType,
     RawEventInput,
     RiskLevel,
+    UnmappedEvidence,
 )
 from backend.app.services.yfinance_tool import (
     fetch_chart_data,
@@ -49,6 +54,15 @@ logger = logging.getLogger(__name__)
 
 NO_OFFICIAL_CATALYST_VERDICT = "확인된 공식 재료 없음 (투기적 수급 가능성)"
 MAX_REINVESTIGATIONS = 1
+MAX_SUMMARY_LINES = 3
+
+KOREAN_CHAR_RE = re.compile(r"[가-힣]")
+EVENT_TYPE_PRIORITY: dict[EventType, int] = {
+    "OFFICIAL_RISK": 4,
+    "OFFICIAL": 3,
+    "ANALYST_MEDIA": 2,
+    "RUMOR_THEME": 1,
+}
 
 
 @dataclass(frozen=True)
@@ -61,12 +75,28 @@ class AnalysisRunSummary:
     evidence_map: dict[str, EvidenceEntry]
     rejected_evidence_ids: list[str]
     bq_saved: bool
+    stage_timings_ms: dict[str, int] = field(default_factory=dict)
 
 
 def format_sse_frame(event: str, data: dict[str, Any]) -> str:
     """브라우저 EventSource 호환 SSE 프레임 문자열을 포맷한다."""
     payload = json.dumps(data, ensure_ascii=False)
     return f"event: {event}\ndata: {payload}\n\n"
+
+
+def _normalize_url_key(url: str) -> str:
+    """중복 마커 병합 비교용 URL 정규화 키(실제 반환 URL 원본은 보존)."""
+    cleaned = url.strip()
+    try:
+        parts = urlsplit(cleaned)
+        path = parts.path.rstrip("/") or "/"
+        return urlunsplit((parts.scheme.lower(), parts.netloc.lower(), path, parts.query, ""))
+    except ValueError:
+        return cleaned.rstrip("/")
+
+
+def _contains_korean(text: str) -> bool:
+    return bool(KOREAN_CHAR_RE.search(text))
 
 
 def _should_trigger_reinvestigation(
@@ -143,25 +173,134 @@ def _build_raw_events_from_verified(
     return raw_events
 
 
+def _merge_event_labels(existing_label: str, incoming_label: str) -> str:
+    """동일 (snapped_date, url) 마커 병합 시 중복 라벨을 깔끔하게 통합한다."""
+    a = existing_label.strip()
+    b = incoming_label.strip()
+    if not b or b == a or b in a:
+        return a
+    if not a or a in b:
+        return b
+    merged = f"{a} / {b}"
+    return merged if len(merged) <= 90 else a
+
+
+def _deduplicate_chart_events(events: Sequence[ChartEvent]) -> list[ChartEvent]:
+    """동일 snapped_date와 동일 url을 가진 중복 chart_events를 병합·제거하고 시간 오름차순 정렬한다."""
+    grouped: dict[tuple[str, str], ChartEvent] = {}
+
+    for ev in events:
+        key = (ev.snapped_date, _normalize_url_key(ev.url))
+        existing = grouped.get(key)
+        if existing is None:
+            grouped[key] = ev
+            continue
+
+        existing_prio = EVENT_TYPE_PRIORITY.get(existing.event_type, 0)
+        incoming_prio = EVENT_TYPE_PRIORITY.get(ev.event_type, 0)
+        primary, secondary = (ev, existing) if incoming_prio > existing_prio else (existing, ev)
+
+        is_non_trading = primary.is_non_trading_day or secondary.is_non_trading_day
+        if primary.is_non_trading_day:
+            orig_date = primary.original_date
+            nt_note = primary.non_trading_note
+        elif secondary.is_non_trading_day:
+            orig_date = secondary.original_date
+            nt_note = secondary.non_trading_note
+        else:
+            orig_date = primary.original_date
+            nt_note = None
+
+        grouped[key] = ChartEvent(
+            event_id=primary.event_id,
+            snapped_date=primary.snapped_date,
+            original_date=orig_date,
+            is_non_trading_day=is_non_trading,
+            non_trading_note=nt_note,
+            event_type=primary.event_type,
+            label=_merge_event_labels(primary.label, secondary.label),
+            url=primary.url,
+        )
+
+    deduped = sorted(
+        grouped.values(),
+        key=lambda item: (item.snapped_date, item.original_date, item.label, item.url),
+    )
+
+    return [
+        item.model_copy(update={"event_id": f"evt-{idx}"})
+        for idx, item in enumerate(deduped, start=1)
+    ]
+
+
+def _deduplicate_unmapped_evidences(items: Sequence[UnmappedEvidence]) -> list[UnmappedEvidence]:
+    """동일 (reason, url) 중복 unmapped_evidences를 정리하고 ID를 재부여한다."""
+    grouped: dict[tuple[str, str], UnmappedEvidence] = {}
+    for item in items:
+        key = (item.reason, _normalize_url_key(item.url))
+        existing = grouped.get(key)
+        if existing is None:
+            grouped[key] = item
+            continue
+        if EVENT_TYPE_PRIORITY.get(item.event_type, 0) > EVENT_TYPE_PRIORITY.get(existing.event_type, 0):
+            grouped[key] = item
+
+    return [
+        ev.model_copy(update={"event_id": f"unmapped-{idx}"})
+        for idx, ev in enumerate(grouped.values(), start=1)
+    ]
+
+
 def _merge_summary_lines(
     *,
     audit_lines: list[str],
     catalyst_lines: list[str],
     has_official: bool,
 ) -> list[str]:
-    """최종 summary_lines를 조합한다. 공식 재료 부재 시 표준 확정 문구를 선두에 고정한다."""
+    """최종 summary_lines를 최대 3줄 한국어 문장으로 정제한다.
+
+    - 공식 재료 부재 시 표준 확정 문구를 1번 줄로 고정한다.
+    - 한국어 포함 문장을 우선 채택해 영문 혼재 문장을 제거한다.
+    """
     merged: list[str] = []
     if not has_official:
         merged.append(NO_OFFICIAL_CATALYST_VERDICT)
 
-    for line in [*audit_lines, *catalyst_lines]:
-        cleaned = line.strip()
-        if cleaned and cleaned not in merged:
-            merged.append(cleaned)
-        if len(merged) >= 5:
-            break
+    # Catalyst 핵심 재료 1줄 + Auditor 리스크 핵심 우선 조합으로 균형 있는 3줄 요약 생성
+    interleaved: list[str] = []
+    max_len = max(len(catalyst_lines), len(audit_lines))
+    for i in range(max_len):
+        if i < len(catalyst_lines):
+            interleaved.append(catalyst_lines[i])
+        if i < len(audit_lines):
+            interleaved.append(audit_lines[i])
 
-    return merged
+    korean_candidates: list[str] = []
+    fallback_candidates: list[str] = []
+    for raw_line in interleaved:
+        cleaned = " ".join(raw_line.split()).strip()
+        if not cleaned or cleaned in merged:
+            continue
+        if _contains_korean(cleaned):
+            if cleaned not in korean_candidates:
+                korean_candidates.append(cleaned)
+        else:
+            if cleaned not in fallback_candidates:
+                fallback_candidates.append(cleaned)
+
+    for line in korean_candidates:
+        if len(merged) >= MAX_SUMMARY_LINES:
+            break
+        merged.append(line)
+
+    # 한국어 문장이 하나도 없는 극단적 예외 시에만 폴백 채택
+    if not merged:
+        for line in fallback_candidates:
+            if len(merged) >= MAX_SUMMARY_LINES:
+                break
+            merged.append(line)
+
+    return merged[:MAX_SUMMARY_LINES]
 
 
 def _resolve_final_risk_level(
@@ -181,7 +320,7 @@ async def analyze_ticker_stream(
     repository: BigQueryRepository | None = None,
     meta_out: dict[str, Any] | None = None,
 ) -> AsyncGenerator[dict[str, Any], None]:
-    """2-Pass 멀티 에이전트 파이프라인을 실행하며 SSE 이벤트(progress/result/error)를 생성한다.
+    """2-Pass 병렬 멀티 에이전트 파이프라인을 실행하며 SSE 이벤트(progress/result/error)를 생성한다.
 
     전체 제너레이터를 try ... except Exception으로 감싸 InvalidTickerError를 포함한
     모든 예외에서 event: error를 전송한 뒤 안전 종료한다.
@@ -191,6 +330,7 @@ async def analyze_ticker_stream(
     rejected_ids_all: list[str] = []
     catalog = EvidenceCatalog()
     bq_saved = False
+    stage_timings_ms: dict[str, int] = {}
 
     try:
         cfg = settings or get_settings()
@@ -205,11 +345,13 @@ async def analyze_ticker_stream(
                 "message": f"{raw_ticker.strip().upper()} 미국 상장 주식 검증 및 정량 데이터 수집 중...",
             },
         }
+        t0 = time.perf_counter()
         chart = await asyncio.to_thread(fetch_chart_data, raw_ticker)
+        stage_timings_ms["stage1_yfinance_ms"] = int((time.perf_counter() - t0) * 1000)
+
         ticker = chart.ticker
         peak_date = chart.quant_snapshot.peak_date
 
-        # ticker_news가 빈 리스트([])여도 중단 없이 Grounding만으로 진행
         if chart.ticker_news:
             catalog.add_ticker_news(chart.ticker_news)
         else:
@@ -218,85 +360,88 @@ async def analyze_ticker_stream(
                 ticker,
             )
 
-        # Step 2: Catalyst Investigator (Pass 1 Grounding -> Pass 2 Flash Structured Output)
+        # Phase A (병렬 Pass 1): Catalyst 재료 검색 + Auditor 악재·오버행 검색 동시 실행
         yield {
             "event": "progress",
             "data": {
                 "step": "catalyst_search",
-                "message": f"{ticker} 상승 재료 및 공시 검색(Pass 1 Grounding) 진행 중...",
+                "message": f"{ticker} 상승 재료 및 오버행·악재 웹 검색(Pass 1) 병렬 진행 중...",
             },
         }
-        catalyst_grounding = await run_catalyst_pass1_grounding(
-            ticker=ticker,
-            peak_date=peak_date,
-            settings=cfg,
+        t_p1 = time.perf_counter()
+        catalyst_grounding, risk_grounding = await asyncio.gather(
+            run_catalyst_pass1_grounding(
+                ticker=ticker,
+                peak_date=peak_date,
+                settings=cfg,
+            ),
+            run_auditor_pass1_grounding(
+                ticker=ticker,
+                peak_date=peak_date,
+                settings=cfg,
+            ),
         )
-        await agent_client.record_grounding_log(
-            agent_name="catalyst_grounding",
-            analysis_id=analysis_id,
-            ticker=ticker,
-            grounding=catalyst_grounding,
-        )
+        stage_timings_ms["pass1_parallel_ms"] = int((time.perf_counter() - t_p1) * 1000)
+        stage_timings_ms["catalyst_grounding_ms"] = catalyst_grounding.latency_ms
+        stage_timings_ms["auditor_grounding_ms"] = risk_grounding.latency_ms
+
+        # 결정론적 순서로 EvidenceCatalog 등록 후 grounding 로그 병렬 기록
         catalog.add_grounding_chunks(catalyst_grounding.chunks)
+        catalog.add_grounding_chunks(risk_grounding.chunks)
         catalyst_summaries: list[str] = [catalyst_grounding.summary_text]
 
-        yield {
-            "event": "progress",
-            "data": {
-                "step": "catalyst_structure",
-                "message": f"{ticker} 수집 근거({len(catalog)}건) 기반 재료 분류(Pass 2 Flash) 중...",
-            },
-        }
-        catalyst_call = await run_catalyst_pass2_structure(
-            agent_client=agent_client,
-            settings=cfg,
-            analysis_id=analysis_id,
-            ticker=ticker,
-            quant_snapshot=chart.quant_snapshot,
-            catalog=catalog,
-            grounding_summaries=catalyst_summaries,
+        await asyncio.gather(
+            agent_client.record_grounding_log(
+                agent_name="catalyst_grounding",
+                analysis_id=analysis_id,
+                ticker=ticker,
+                grounding=catalyst_grounding,
+            ),
+            agent_client.record_grounding_log(
+                agent_name="auditor_grounding",
+                analysis_id=analysis_id,
+                ticker=ticker,
+                grounding=risk_grounding,
+            ),
         )
-        catalyst_output = catalyst_call.parsed
 
-        # Step 3: Risk & Fact Auditor (Pass 1 악재 검색 -> Pass 2 Pro 감사 + Python evidence_id 교차 검증)
-        yield {
-            "event": "progress",
-            "data": {
-                "step": "auditor_search",
-                "message": f"{ticker} 유상증자·S-3·전환사채 등 오버행/악재 전용 검색 중...",
-            },
-        }
-        risk_grounding = await run_auditor_pass1_grounding(
-            ticker=ticker,
-            peak_date=peak_date,
-            settings=cfg,
-        )
-        await agent_client.record_grounding_log(
-            agent_name="auditor_grounding",
-            analysis_id=analysis_id,
-            ticker=ticker,
-            grounding=risk_grounding,
-        )
-        catalog.add_grounding_chunks(risk_grounding.chunks)
-
+        # Phase B (병렬 Pass 2): Catalyst Flash 구조화 + Auditor Pro 리스크 감사 동시 실행
         yield {
             "event": "progress",
             "data": {
                 "step": "auditor_review",
-                "message": f"{ticker} 재무·오버행 리스크 감사(Pass 2 Pro) 및 evidence_id 검증 중...",
+                "message": f"{ticker} 수집 근거({len(catalog)}건) 기반 재료 분류(Flash) 및 리스크 감사(Pro) 병렬 진행 중...",
             },
         }
-        audit_call = await run_auditor_pass2_structure(
-            agent_client=agent_client,
-            settings=cfg,
-            analysis_id=analysis_id,
-            ticker=ticker,
-            quant_snapshot=chart.quant_snapshot,
-            catalyst_output=catalyst_output,
-            catalog=catalog,
-            risk_grounding_summary=risk_grounding.summary_text,
-            is_reinvestigation_audit=False,
+        t_p2 = time.perf_counter()
+        catalyst_call, audit_call = await asyncio.gather(
+            run_catalyst_pass2_structure(
+                agent_client=agent_client,
+                settings=cfg,
+                analysis_id=analysis_id,
+                ticker=ticker,
+                quant_snapshot=chart.quant_snapshot,
+                catalog=catalog,
+                grounding_summaries=catalyst_summaries,
+            ),
+            run_auditor_pass2_structure(
+                agent_client=agent_client,
+                settings=cfg,
+                analysis_id=analysis_id,
+                ticker=ticker,
+                quant_snapshot=chart.quant_snapshot,
+                catalog=catalog,
+                risk_grounding_summary=risk_grounding.summary_text,
+                catalyst_output=None,
+                catalyst_grounding_summary=catalyst_grounding.summary_text,
+                is_reinvestigation_audit=False,
+            ),
         )
+        stage_timings_ms["pass2_parallel_ms"] = int((time.perf_counter() - t_p2) * 1000)
+        stage_timings_ms["catalyst_pass2_ms"] = catalyst_call.latency_ms
+        stage_timings_ms["auditor_pass2_ms"] = audit_call.latency_ms
+
+        catalyst_output = catalyst_call.parsed
         audit_output = audit_call.parsed
 
         verification = verify_and_inject_evidence_urls(
@@ -330,6 +475,7 @@ async def analyze_ticker_stream(
                 },
             }
 
+            t_re = time.perf_counter()
             re_grounding = await run_catalyst_pass1_grounding(
                 ticker=ticker,
                 peak_date=peak_date,
@@ -363,12 +509,14 @@ async def analyze_ticker_stream(
                 analysis_id=analysis_id,
                 ticker=ticker,
                 quant_snapshot=chart.quant_snapshot,
-                catalyst_output=catalyst_output,
                 catalog=catalog,
                 risk_grounding_summary=risk_grounding.summary_text,
+                catalyst_output=catalyst_output,
+                catalyst_grounding_summary=None,
                 is_reinvestigation_audit=True,
             )
             audit_output = re_audit_call.parsed
+            stage_timings_ms["reinvestigation_ms"] = int((time.perf_counter() - t_re) * 1000)
 
             verification = verify_and_inject_evidence_urls(
                 catalyst_output=catalyst_output,
@@ -378,17 +526,19 @@ async def analyze_ticker_stream(
             rejected_ids_all.extend(verification.rejected_catalyst_ids)
             rejected_ids_all.extend(verification.rejected_risk_ids)
 
-        # Step 5: ET 비거래일 날짜 보정 + BigQuery Append-Only 적재
+        # Step 5: ET 비거래일 날짜 보정 + 중복 마커 병합 + BigQuery Append-Only 적재
         yield {
             "event": "progress",
             "data": {
                 "step": "finalize",
-                "message": f"{ticker} 비거래일 날짜 보정 및 최종 리포트 생성 중...",
+                "message": f"{ticker} 비거래일 날짜 보정, 중복 마커 정리 및 최종 리포트 생성 중...",
             },
         }
         evidence_map = catalog.as_map()
         raw_events = _build_raw_events_from_verified(verification, evidence_map)
         snapped = snap_events_to_trading_days(raw_events, chart.ohlcv)
+        deduped_chart_events = _deduplicate_chart_events(snapped.chart_events)
+        deduped_unmapped = _deduplicate_unmapped_evidences(snapped.unmapped_evidences)
 
         final_risk_level = _resolve_final_risk_level(
             audit_output.risk_level,
@@ -406,12 +556,13 @@ async def analyze_ticker_stream(
             summary_lines=final_summary_lines,
             catalysts=verification.verified_catalysts,
             risks=verification.verified_risks,
-            chart_events=snapped.chart_events,
-            unmapped_evidences=snapped.unmapped_evidences,
+            chart_events=deduped_chart_events,
+            unmapped_evidences=deduped_unmapped,
             reinvestigated=reinvestigated,
         )
 
         # BigQuery 적재 실패 시 로그만 남기고 최종 리포트 정상 반환
+        t_bq = time.perf_counter()
         bq_saved = await asyncio.to_thread(
             repo.insert_stock_audit,
             analysis_id=analysis_id,
@@ -421,6 +572,7 @@ async def analyze_ticker_stream(
             reinvestigated=result.reinvestigated,
             report_json=result.model_dump_json(),
         )
+        stage_timings_ms["bq_insert_ms"] = int((time.perf_counter() - t_bq) * 1000)
 
         if meta_out is not None:
             meta_out["analysis_id"] = analysis_id
@@ -428,6 +580,7 @@ async def analyze_ticker_stream(
             meta_out["evidence_map"] = evidence_map
             meta_out["rejected_evidence_ids"] = rejected_ids_all
             meta_out["bq_saved"] = bq_saved
+            meta_out["stage_timings_ms"] = stage_timings_ms
 
         yield {
             "event": "result",
@@ -505,6 +658,7 @@ async def run_analysis(
         evidence_map=meta.get("evidence_map", {}),
         rejected_evidence_ids=meta.get("rejected_evidence_ids", []),
         bq_saved=bool(meta.get("bq_saved", False)),
+        stage_timings_ms=dict(meta.get("stage_timings_ms", {})),
     )
 
 
@@ -514,7 +668,7 @@ def _cli_main(argv: list[str]) -> int:
         format="%(asctime)s %(levelname)s %(message)s",
     )
     ticker = argv[1] if len(argv) > 1 else "NVDA"
-    print(f"=== Vettix Phase 2 Orchestrator Standalone CLI ({ticker}) ===")
+    print(f"=== Vettix Orchestrator Standalone CLI ({ticker}) ===")
 
     try:
         summary = asyncio.run(run_analysis(ticker, verbose=True))
@@ -530,6 +684,7 @@ def _cli_main(argv: list[str]) -> int:
     print(f"  analysis_id           : {summary.analysis_id}")
     print(f"  ticker                : {res.ticker}")
     print(f"  elapsed_ms            : {summary.elapsed_ms} ms ({summary.elapsed_ms / 1000:.2f}s)")
+    print(f"  stage_timings_ms      : {json.dumps(summary.stage_timings_ms, ensure_ascii=False)}")
     print(f"  risk_level            : {res.risk_level}")
     print(f"  reinvestigated        : {res.reinvestigated}")
     print(f"  bq_saved              : {summary.bq_saved}")
@@ -539,10 +694,6 @@ def _cli_main(argv: list[str]) -> int:
     print(f"  risks count           : {len(res.risks)}")
     print(f"  chart_events count    : {len(res.chart_events)}")
     print(f"  unmapped_evidences    : {len(res.unmapped_evidences)}")
-
-    print("\n=== evidence_id 매핑 테이블 ===")
-    for eid, entry in summary.evidence_map.items():
-        print(f"  [{eid}] ({entry.source_type}) {entry.title[:70]} | {entry.url[:90]}")
 
     print("\n=== 최종 AnalysisResult JSON ===")
     print(json.dumps(res.model_dump(), ensure_ascii=False, indent=2))
