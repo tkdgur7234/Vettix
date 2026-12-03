@@ -128,7 +128,7 @@
       "outputs": [
         "Single frontend/index.html (Vanilla JS + Tailwind Play CDN + lightweight-charts@4.2.1) review",
         "Two-stage rendering flow (/api/v1/chart/{ticker} -> EventSource SSE -> ascending time setMarkers)",
-        "Marker color mapping, non-trading-day badge (original_date, non_trading_note), and bottom card highlight interaction review",
+        "Marker color mapping, non-trading-day badge (original_date, non_trading_note), and side/bottom card highlight interaction review",
         "Relative API path enforcement and 7 UI states with fixed investment disclaimer review"
       ]
     },
@@ -199,7 +199,7 @@
     },
     {
       "id": "relative_api_paths_only",
-      "rule": "프론트엔드 JS는 http://localhost:8000 등 절대 호스트를 하드코딩하지 않고 상대 경로(/api/v1/...)만 호출하며, 마커 클릭 시 복잡한 좌표 팝업 대신 고유 event_id 기준으로 하단 이벤트 상세 카드로 스크롤·하이라이트한다."
+      "rule": "프론트엔드 JS는 http://localhost:8000 등 절대 호스트를 하드코딩하지 않고 상대 경로(/api/v1/...)만 호출하며, 마커 클릭 시 복잡한 좌표 팝업 대신 고유 event_id 기준으로 우측/하단 이벤트 상세 카드로 스크롤·하이라이트한다."
     },
     {
       "id": "frontend_defensive_rendering_and_xss_guard",
@@ -419,7 +419,7 @@
     "required_fields": {
       "event_id": {
         "type": "string",
-        "description": "동일 날짜 복수 이벤트 포함 차트 마커와 하단 상세 카드 간 1:1 매칭용 고유 식별자"
+        "description": "동일 날짜 복수 이벤트 포함 차트 마커와 우측/하단 상세 카드 간 1:1 매칭용 고유 식별자"
       },
       "snapped_date": {
         "type": "string",
@@ -454,7 +454,7 @@
       },
       "label": {
         "type": "string",
-        "description": "차트 마커 및 하단 상세 카드에 표시할 이벤트 요약 라벨"
+        "description": "차트 마커 및 우측/하단 상세 카드에 표시할 이벤트 요약 라벨"
       },
       "url": {
         "type": "string",

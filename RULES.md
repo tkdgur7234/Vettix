@@ -26,7 +26,7 @@
 - **버전 고정:** `frontend/index.html`에서 반드시 `lightweight-charts@4.2.1` CDN을 사용한다(v5 API 변경으로 인한 `setMarkers` 오류 방지).
 - **마커 정렬 필수:** `candlestickSeries.setMarkers(markers)` 호출 전, 모든 마커 배열을 `time` 오름차순으로 정렬한다.
 - **상대 경로 API 호출:** 프론트엔드 JS는 `http://localhost:8000`을 하드코딩하지 않고 상대 경로(`/api/v1/chart/...`, `/api/v1/analyze/stream?ticker=...`)만 호출한다.
-- **인터랙션 단순화:** 차트 위 마커 클릭 시 복잡한 좌표 계산 팝업 대신 고유 식별자 `event_id` 기준으로 하단의 해당 이벤트 상세 카드로 스크롤·하이라이트한다.
+- **인터랙션 단순화:** 차트 위 마커 클릭 시 복잡한 좌표 계산 팝업 대신 고유 식별자 `event_id` 기준으로 우측(모바일은 하단)의 해당 이벤트 상세 카드로 스크롤·하이라이트한다.
 - **결측치 `null`→`0` 치환 금지:** JS에서 `val || 0`, `Number(null)` 등으로 결측치를 `0`으로 변환하지 않고, `null`/`undefined`를 명시적으로 분기해 `"데이터 확인 불가"`로 표시한다.
 - **XSS 및 링크 보안:** API·LLM 텍스트의 DOM 삽입은 `textContent`만 사용(`innerHTML` 금지)하고, 모든 외부 출처 URL은 `https?://` 스킴 검증 및 `target="_blank" rel="noopener noreferrer"`를 강제한다.
 - **SSE 수명주기 및 중복 요청 방지:** `event: result`·`event: error`·`onerror` 수신 및 신규 티커 재조회 시 즉시 `eventSource.close()`를 호출하고, `AbortController`와 요청 세대 ID로 연속 검색 경쟁 상태를 차단한다.
