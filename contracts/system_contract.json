@@ -18,6 +18,7 @@
     "ai_auth_mode": "developer_api_key",
     "grounding": "Google Search Grounding",
     "structured_output": "Pydantic v2 response_schema",
+    "grounding_structured_output_policy": "Phase 1 test_tools.py 실검증 게이트 수행; 단일 호출 비호환 확인 시 2-Pass(services/grounding.py 검색 수집 -> agents/* Structured Output 구조화)로 분리",
     "models": {
       "flash": "gemini-3.5-flash-lite",
       "pro": "gemini-4-neon"
@@ -31,12 +32,16 @@
       "location": "asia-northeast3",
       "write_mode": "append_only_insert",
       "parameterized_queries_required": true,
+      "stock_audits_report_json_type": "STRING",
+      "insert_rows_json_error_check_required": true,
+      "insert_error_log_prefix": "[repository] [BigQueryInsertError]",
       "tables": [
         "stock_audits",
         "agent_logs"
       ]
     },
-    "timezone_reference": "America/New_York"
+    "timezone_reference": "America/New_York",
+    "timezone_package": "tzdata"
   },
   "deployment": {
     "architecture": "single_cloud_run_service",
@@ -178,11 +183,11 @@
     },
     {
       "id": "gatekeeper_invalid_ticker_20_trading_days",
-      "rule": "Step 0 Python Gatekeeper는 티커를 대문자로 정규화하고 최근 20거래일 데이터가 존재하지 않으면 LLM 호출 없이 즉시 INVALID_TICKER로 차단한다."
+      "rule": "Step 0 Python Gatekeeper는 티커를 대문자로 정규화하고 미국 상장 주식(NYSE/NASDAQ) 도메인 검증(.KS/.KQ/-USD 등 비미국·암호화폐 차단 및 yfinance quoteType/exchange 확인)과 최근 20거래일 데이터 존재 여부를 검사해 미충족 시 LLM 호출 없이 즉시 INVALID_TICKER로 차단한다."
     },
     {
       "id": "python_url_cross_verification",
-      "rule": "auditor.py는 LLM이 인용한 모든 URL이 yfinance ticker_news 또는 Google Search Grounding grounding_chunks에 실존하는지 Python 코드로 교차 검증하고, 미존재 URL은 제거하거나 재조사 트리거로 넘긴다."
+      "rule": "auditor.py는 Catalyst(초기·재조사)·Auditor·chart_events·unmapped_evidences의 모든 인용 URL 전수가 yfinance ticker_news 또는 Google Search Grounding grounding_chunks에 실존하는지 Python 코드로 교차 검증하며, Grounding 리다이렉트 URL 차이를 방지하기 위해 수집 증거 목록 기반 원문/인덱스 대조 전략을 적용하고 미존재 URL은 제거하거나 재조사 트리거로 넘긴다."
     },
     {
       "id": "max_one_reinvestigation_loop",
@@ -194,19 +199,23 @@
     },
     {
       "id": "relative_api_paths_only",
-      "rule": "프론트엔드 JS는 http://localhost:8000 등 절대 호스트를 하드코딩하지 않고 상대 경로(/api/v1/...)만 호출하며, 마커 클릭 시 복잡한 좌표 팝업 대신 하단 이벤트 상세 카드로 스크롤·하이라이트한다."
+      "rule": "프론트엔드 JS는 http://localhost:8000 등 절대 호스트를 하드코딩하지 않고 상대 경로(/api/v1/...)만 호출하며, 마커 클릭 시 복잡한 좌표 팝업 대신 고유 event_id 기준으로 하단 이벤트 상세 카드로 스크롤·하이라이트한다."
+    },
+    {
+      "id": "frontend_defensive_rendering_and_xss_guard",
+      "rule": "프론트엔드 JS는 null 결측치의 0 치환(val || 0, Number(null))을 금지하고 '데이터 확인 불가'로 분기하며, DOM 텍스트 삽입은 textContent 전용(innerHTML 금지), 외부 링크는 https?:// 스킴 검증 및 rel='noopener noreferrer'를 강제한다. result/error/onerror·재조회 시 즉시 EventSource.close()와 AbortController·요청 세대 ID로 중복 요청을 차단하고, 1단계 차트 실패(전체 오류)와 2단계 SSE 실패(1단계 차트 유지 + 분석 패널 오류)를 분리 처리한다."
     },
     {
       "id": "non_trading_day_snap_and_unmapped_separation",
-      "rule": "미국 동부시간(ET, America/New_York) 기준 주말·공휴일 비거래일 이벤트는 차트의 직후 거래일(snapped_date)로 보정하되 original_date, is_non_trading_day=true, non_trading_note를 반드시 유지하며, 차트 마지막 거래일 이후 직후 거래일이 미도래한 비거래일 최신 뉴스와 날짜 미확인 자료는 unmapped_evidences로 분리한다."
+      "rule": "미국 동부시간(ET, America/New_York) 기준 주말·공휴일 비거래일 이벤트는 차트의 직후 거래일(snapped_date)로 보정하되 original_date, is_non_trading_day=true, non_trading_note를 반드시 유지하며, 직후 거래일 미도래 최신 비거래일 뉴스(FUTURE_NON_TRADING_DAY), 차트 시작일 이전 과거 이벤트(original_date < ohlcv[0].time, 첫 거래일 스냅 금지, OUT_OF_CHART_RANGE), 날짜 미확인 자료(UNDATED)는 unmapped_evidences로 분리한다."
     },
     {
       "id": "async_to_thread_and_parameterized_bq_queries",
-      "rule": "동기 라이브러리(yfinance, google-cloud-bigquery)는 FastAPI async def 내부에서 반드시 await asyncio.to_thread(...)로 감싸고, 모든 BigQuery 조회는 bigquery.QueryJobConfig(query_parameters=[...]) 파라미터화 쿼리를 강제한다."
+      "rule": "동기 라이브러리(yfinance, google-cloud-bigquery)는 FastAPI async def 내부에서 반드시 await asyncio.to_thread(...)로 감싸고, google-genai 호출도 client.aio 비동기 클라이언트 또는 await asyncio.to_thread(...)를 사용한다. 모든 BigQuery 조회는 bigquery.QueryJobConfig(query_parameters=[...]) 파라미터화 쿼리를 강제한다."
     },
     {
       "id": "security_logging_and_graceful_failure",
-      "rule": ".gitignore와 .dockerignore에서 .env, .venv/, *.json(단 !contracts/*.json 예외)을 차단하고, 모든 예외는 '[모듈명] [에러유형] [상세내용]'으로 로깅하며, SSE 제너레이터 예외 시 event: error 전송 후 안전 종료하고, BigQuery 적재 실패 시 로그만 남기고 최종 리포트는 정상 반환한다."
+      "rule": ".gitignore와 .dockerignore에서 .env, .venv/, *.json(단 !contracts/*.json 예외)을 차단하고, 모든 예외는 '[모듈명] [에러유형] [상세내용]'으로 로깅하며, SSE 제너레이터 예외 및 INVALID_TICKER 시 HTTP 200 SSE event: error 전송 후 안전 종료한다. repository.py는 insert_rows_json() 반환 에러 리스트를 검사해 에러 시 '[repository] [BigQueryInsertError] [상세내용]'으로 로깅하되 최종 리포트는 정상 반환한다."
     },
     {
       "id": "no_investment_advice_and_fixed_disclaimer",
@@ -297,6 +306,15 @@
         "url_template": "/api/v1/analyze/stream?ticker={ticker}",
         "purpose": "2단계 멀티 에이전트 분석 SSE 스트리밍 (브라우저 EventSource 호환)",
         "transport": "text/event-stream",
+        "invalid_ticker_sse_policy": {
+          "http_status": 200,
+          "sse_event": "error",
+          "payload": {
+            "code": "INVALID_TICKER",
+            "message": "string"
+          },
+          "close_stream_after_emit": true
+        },
         "path_params": {},
         "query_params": {
           "ticker": {
@@ -329,7 +347,14 @@
               "catalysts": "array<object>",
               "risks": "array<object>",
               "chart_events": "array<chart_event_schema> (sorted ascending by snapped_date)",
-              "unmapped_evidences": "array<object>",
+              "unmapped_evidences": {
+                "type": "array<object>",
+                "reason_enum": [
+                  "FUTURE_NON_TRADING_DAY",
+                  "OUT_OF_CHART_RANGE",
+                  "UNDATED"
+                ]
+              },
               "reinvestigated": "boolean"
             }
           },
@@ -349,7 +374,12 @@
       {
         "method": "GET",
         "path": "/api/v1/metrics",
-        "purpose": "BigQuery agent_logs 기반 모델별 성능·품질 지표 집계 반환",
+        "purpose": "agent_logs(평균 지연 시간·JSON 파싱 성공률)와 stock_audits.reinvestigated(재조사 비율) 별도 집계 반환",
+        "source_tables": {
+          "avg_latency_ms_by_model": "agent_logs",
+          "json_valid_rate": "agent_logs",
+          "reinvestigation_rate": "stock_audits.reinvestigated"
+        },
         "path_params": {},
         "query_params": {},
         "responses": {
@@ -378,15 +408,19 @@
     },
     "non_trading_day_policy": {
       "snap_target": "next_trading_day_in_ohlcv",
-      "unmapped_routing": "Move future non-trading-day events without an available next trading day in ohlcv and undated evidence to unmapped_evidences"
+      "unmapped_routing": "Move future non-trading-day events without an available next trading day in ohlcv (FUTURE_NON_TRADING_DAY), past events before ohlcv[0].time without snapping to the first trading day (OUT_OF_CHART_RANGE), and undated evidence (UNDATED) to unmapped_evidences"
     },
     "marker_color_mapping": {
       "OFFICIAL": "green",
-      "ANALYST_MEDIA": null,
+      "ANALYST_MEDIA": "blue",
       "RUMOR_THEME": "yellow",
       "OFFICIAL_RISK": "red"
     },
     "required_fields": {
+      "event_id": {
+        "type": "string",
+        "description": "동일 날짜 복수 이벤트 포함 차트 마커와 하단 상세 카드 간 1:1 매칭용 고유 식별자"
+      },
       "snapped_date": {
         "type": "string",
         "format": "YYYY-MM-DD",

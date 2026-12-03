@@ -14,10 +14,10 @@
 ---
 
 ## 2. SDK, 비동기 및 데이터 처리 원칙
-- **Gemini SDK:** 반드시 `from google import genai`(Developer API Key 인증)만 사용한다. 모든 에이전트 호출은 Pydantic 모델을 `response_schema`로 전달해 JSON 출력을 강제한다.
-- **블로킹 방지:** `yfinance`와 `google-cloud-bigquery`는 동기(Sync) 라이브러리이므로, FastAPI `async def` 내부에서는 반드시 `await asyncio.to_thread(...)`로 감싼다.
+- **Gemini SDK:** 반드시 `from google import genai`(Developer API Key 인증)만 사용한다. 모든 에이전트 호출은 Pydantic 모델을 `response_schema`로 전달해 JSON 출력을 강제한다. Google Search Grounding과 `response_schema`의 결합은 Phase 1 `test_tools.py` 실검증 게이트를 두며, 단일 호출 비호환이 확인되면 2-Pass(`services/grounding.py` 검색 수집 → `agents/*` Structured Output 구조화)로 분리한다.
+- **블로킹 방지:** `yfinance`와 `google-cloud-bigquery`는 동기(Sync) 라이브러리이므로 FastAPI `async def` 내부에서는 반드시 `await asyncio.to_thread(...)`로 감싼다. `google-genai` 호출 역시 `async def` 내부에서 이벤트 루프 블로킹을 막기 위해 반드시 `client.aio` 비동기 클라이언트 또는 `await asyncio.to_thread(...)`를 사용한다.
 - **결측치 처리:** `yfinance` 재무제표의 누락 필드는 절대 `0`으로 치환하지 않고 `None`으로 유지하며, 에이전트 프롬프트에 `"데이터 확인 불가"`로 전달한다.
-- **비거래일 날짜 보정:** 주말·공휴일 이벤트는 차트의 직후 거래일로 보정하되 `is_non_trading_day=True`와 원래 발생일(`original_date`)을 반드시 유지한다. 직후 거래일이 아직 존재하지 않는 최신 비거래일 이벤트는 차트에 억지 매핑하지 않고 `unmapped_evidences`로 분리한다.
+- **비거래일 날짜 보정:** 주말·공휴일 이벤트는 차트의 직후 거래일로 보정하되 `is_non_trading_day=True`와 원래 발생일(`original_date`)을 반드시 유지한다. 직후 거래일이 아직 존재하지 않는 최신 비거래일 이벤트(`FUTURE_NON_TRADING_DAY`), 차트 시작일 이전 과거 이벤트(`original_date < ohlcv[0].time`, 첫 거래일 스냅 금지, `OUT_OF_CHART_RANGE`), 날짜 미확인 자료(`UNDATED`)는 차트에 억지 매핑하지 않고 `unmapped_evidences`로 분리한다.
 - **SQL 인젝션 방지:** BigQuery 조회 시 반드시 `bigquery.QueryJobConfig(query_parameters=[...])` 파라미터화 쿼리를 사용한다.
 
 ---
@@ -26,17 +26,21 @@
 - **버전 고정:** `frontend/index.html`에서 반드시 `lightweight-charts@4.2.1` CDN을 사용한다(v5 API 변경으로 인한 `setMarkers` 오류 방지).
 - **마커 정렬 필수:** `candlestickSeries.setMarkers(markers)` 호출 전, 모든 마커 배열을 `time` 오름차순으로 정렬한다.
 - **상대 경로 API 호출:** 프론트엔드 JS는 `http://localhost:8000`을 하드코딩하지 않고 상대 경로(`/api/v1/chart/...`, `/api/v1/analyze/stream?ticker=...`)만 호출한다.
-- **인터랙션 단순화:** 차트 위 마커 클릭 시 복잡한 좌표 계산 팝업 대신 하단의 해당 이벤트 상세 카드로 스크롤·하이라이트한다.
+- **인터랙션 단순화:** 차트 위 마커 클릭 시 복잡한 좌표 계산 팝업 대신 고유 식별자 `event_id` 기준으로 하단의 해당 이벤트 상세 카드로 스크롤·하이라이트한다.
+- **결측치 `null`→`0` 치환 금지:** JS에서 `val || 0`, `Number(null)` 등으로 결측치를 `0`으로 변환하지 않고, `null`/`undefined`를 명시적으로 분기해 `"데이터 확인 불가"`로 표시한다.
+- **XSS 및 링크 보안:** API·LLM 텍스트의 DOM 삽입은 `textContent`만 사용(`innerHTML` 금지)하고, 모든 외부 출처 URL은 `https?://` 스킴 검증 및 `target="_blank" rel="noopener noreferrer"`를 강제한다.
+- **SSE 수명주기 및 중복 요청 방지:** `event: result`·`event: error`·`onerror` 수신 및 신규 티커 재조회 시 즉시 `eventSource.close()`를 호출하고, `AbortController`와 요청 세대 ID로 연속 검색 경쟁 상태를 차단한다.
+- **1·2단계 오류 상태 분리:** 1단계 차트 조회 실패(전체 오류 화면)와 2단계 SSE 분석 실패(1단계 차트·정량 지표 유지 + 분석 패널 오류·재시도)를 분리 처리한다.
 
 ---
 
 ## 4. 예외 처리 및 로깅 규칙
 모든 예외는 조용히 넘기지 않고 `logging`으로 `[모듈명] [에러유형] [상세내용]`을 남긴다.
-1. **유효하지 않은 티커:** `yfinance` 최근 20거래일 데이터가 비어 있으면 즉시 `InvalidTickerError`를 발생시켜 LLM 호출을 차단한다.
+1. **유효하지 않은 티커:** Step 0 Gatekeeper에서 미국 상장 주식(NYSE/NASDAQ) 도메인 검증(`.KS`/`.KQ`/`-USD` 등 비미국·암호화폐 차단 및 `yfinance` `quoteType`/`exchange` 확인)을 수행하며, 도메인 미충족 또는 최근 20거래일 데이터가 비어 있으면 즉시 `InvalidTickerError`를 발생시켜 LLM 호출을 차단한다.
 2. **Gemini JSON 파싱 실패:** `agents/base.py`에서 `ValidationError`, `JSONDecodeError`를 잡아 `agent_logs`에 `json_valid=False`로 기록하고 최대 1회 재호출한다.
-3. **URL 교차 검증:** `auditor.py`에서 LLM이 인용한 URL이 실제 `yfinance` 뉴스 또는 Grounding `grounding_chunks`에 존재하는지 Python 코드로 대조하고, 미존재 URL은 제거하거나 재조사 트리거로 넘긴다.
-4. **SSE 스트리밍 예외:** 제너레이터 전체를 `try ... except Exception`으로 감싸 예외 시 `event: error`를 전송하고 안전하게 종료한다.
-5. **BigQuery 적재 실패:** 적재 오류가 발생해도 완성된 리포트 JSON은 사용자에게 정상 반환하고 서버 로그에만 에러를 기록한다.
+3. **URL 교차 검증:** `auditor.py`에서 Catalyst(초기·재조사)·Auditor·`chart_events`·`unmapped_evidences`의 모든 인용 URL 전수가 실제 `yfinance` 뉴스 또는 Grounding `grounding_chunks`에 존재하는지 Python 코드로 대조한다. Grounding 리다이렉트 URL 차이를 방지하기 위해 수집 증거 목록 기반 원문/인덱스 매칭 전략을 적용하고, 미존재 URL은 제거하거나 재조사 트리거로 넘긴다.
+4. **SSE 스트리밍 예외:** 제너레이터 전체를 `try ... except Exception`으로 감싸 예외 시 `event: error`를 전송하고 안전하게 종료한다. `/api/v1/analyze/stream`에서 `INVALID_TICKER` 발생 시에도 HTTP 200 SSE `event: error` (`{"code": "INVALID_TICKER", "message": "..."}`)를 전송한 뒤 스트림을 종료한다.
+5. **BigQuery 적재 실패:** `repository.py`는 `insert_rows_json()` 호출 후 반환된 에러 리스트를 반드시 검사하고, 에러가 존재하면 `[repository] [BigQueryInsertError] [상세내용]` 형식으로 로깅한다. 적재 오류가 발생해도 완성된 리포트 JSON은 사용자에게 정상 반환한다.
 
 ---
 

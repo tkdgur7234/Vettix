@@ -77,11 +77,12 @@ Vettix/
    - 실패(400): `{ "code": "INVALID_TICKER", "message": "..." }`
 3. **`GET /api/v1/analyze/stream?ticker={ticker}` (2단계 SSE — 브라우저 `EventSource` 호환):**
    - `event: progress` → `{"step": "...", "message": "..."}`
-   - `event: result` → `{"ticker", "risk_level": "LOW|MODERATE|HIGH_RISK|SPECULATIVE", "summary_lines": [...], "catalysts": [...], "risks": [...], "chart_events": [...], "unmapped_evidences": [...], "reinvestigated": bool}`
-   - `event: error` → `{"code": "...", "message": "..."}`
+   - `event: result` → `{"ticker", "risk_level": "LOW|MODERATE|HIGH_RISK|SPECULATIVE", "summary_lines": [...], "catalysts": [...], "risks": [...], "chart_events": [...], "unmapped_evidences": [...], "reinvestigated": bool}` (`unmapped_evidences` 항목은 `reason`: `FUTURE_NON_TRADING_DAY` | `OUT_OF_CHART_RANGE` | `UNDATED`로 분리)
+   - `event: error` → `{"code": "...", "message": "..."}` (`INVALID_TICKER` 발생 시에도 브라우저 `EventSource` 호환을 위해 HTTP 200 SSE `event: error` (`{"code": "INVALID_TICKER", "message": "..."}`) 전송 후 스트림 종료)
 4. **`chart_events` 항목 필수 필드 (시간 오름차순 정렬 필수):**
-   - `snapped_date` (`"YYYY-MM-DD"`), `original_date` (`"YYYY-MM-DD"`), `is_non_trading_day` (`bool`), `non_trading_note` (`str | null`, 예: `"주말/비거래일 발생 → 직후 거래일 표기"`), `event_type` (`OFFICIAL` | `ANALYST_MEDIA` | `RUMOR_THEME` | `OFFICIAL_RISK`), `label` (`str`), `url` (`str`).
-5. **`GET /api/v1/metrics`:** `agent_logs` 집계 결과(모델별 평균 지연 시간, JSON 파싱 성공률, 재조사 비율) 반환.
+   - `event_id` (`str`, 마커↔하단 상세 카드 1:1 매칭용 고유 식별자), `snapped_date` (`"YYYY-MM-DD"`), `original_date` (`"YYYY-MM-DD"`), `is_non_trading_day` (`bool`), `non_trading_note` (`str | null`, 예: `"주말/비거래일 발생 → 직후 거래일 표기"`), `event_type` (`OFFICIAL` | `ANALYST_MEDIA` | `RUMOR_THEME` | `OFFICIAL_RISK`), `label` (`str`), `url` (`str`).
+   - 마커 색상 매핑: `OFFICIAL`=초록(`green`), `ANALYST_MEDIA`=파랑(`blue`), `RUMOR_THEME`=노랑(`yellow`), `OFFICIAL_RISK`=빨강(`red`).
+5. **`GET /api/v1/metrics`:** `agent_logs`에서 모델별 평균 지연 시간·JSON 파싱 성공률을 집계하고, 재조사 비율(`reinvestigation_rate`)은 `stock_audits.reinvestigated`에서 별도 집계하여 반환.
 
 ---
 
@@ -100,6 +101,7 @@ google-auth>=2,<3
 httpx[socks]>=0.27,<1
 yfinance>=0.2.50,<1
 pandas>=2.2,<3
+tzdata
 ```
 
 ### Frontend (`frontend/index.html` CDN 고정)
@@ -110,7 +112,7 @@ pandas>=2.2,<3
 
 ## 6. BigQuery 테이블 명세 (Location: `asia-northeast3`)
 데이터셋: `${BQ_DATASET}` (Append-Only `INSERT` 전용)
-1. `stock_audits`: `analysis_id` (STRING), `ticker` (STRING), `peak_date` (STRING), `risk_level` (STRING), `reinvestigated` (BOOL), `report_json` (JSON/STRING), `created_at` (TIMESTAMP)
+1. `stock_audits`: `analysis_id` (STRING), `ticker` (STRING), `peak_date` (STRING), `risk_level` (STRING), `reinvestigated` (BOOL), `report_json` (STRING), `created_at` (TIMESTAMP)
 2. `agent_logs`: `analysis_id` (STRING), `ticker` (STRING), `agent_name` (STRING), `model_version` (STRING), `latency_ms` (INT64), `token_count` (INT64), `retry_count` (INT64), `json_valid` (BOOL), `error_message` (STRING), `created_at` (TIMESTAMP)
 
 ---
