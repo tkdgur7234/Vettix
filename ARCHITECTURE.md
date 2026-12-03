@@ -1,0 +1,126 @@
+# Vettix Architecture & Contracts (macOS Python 3.12 / BigQuery / Cloud Run)
+
+## 1. 배포 아키텍처 (단일 Cloud Run 서비스)
+- **단일 컨테이너 서빙:** 별도 프론트엔드 서버나 Node 빌드 과정 없이, **FastAPI가 API(`/api/v1/*`)와 정적 웹 UI(`frontend/index.html`)를 함께 서빙**한다.
+- **이점:** Cloud Run 서비스 1개(`vettix`)로 통합 배포하며, CORS 복잡도와 WebSocket 세션 끊김 문제를 원천 제거한다.
+
+---
+
+## 2. 폴더 구조 (단일 책임 모듈화)
+```text
+Vettix/
+├── PRD.md
+├── ARCHITECTURE.md
+├── RULES.md
+├── AGENTS.md                      # 4대 역할 및 프로젝트 공통 규칙
+├── .env.example
+├── .gitignore
+├── .dockerignore
+├── Dockerfile                     # FROM python:3.12-slim (FastAPI + 정적 프론트 통합 배포)
+├── requirements.txt               # Python 3.12 의존성
+├── .agents/
+│   └── agents/                    # Antigravity 사용자 정의 서브에이전트 (4개, 설계·검토 전용)
+│       ├── data-quant.md
+│       ├── backend-agents.md
+│       ├── frontend-chart.md
+│       └── sentinel.md
+├── contracts/
+│   └── system_contract.json       # 역할 간 입출력·API·차트 이벤트 계약 JSON
+├── docs/
+│   └── outputs/
+│       └── design_review.md       # 서브에이전트 설계 검토 결과 리포트
+├── backend/
+│   ├── app/
+│   │   ├── main.py                # FastAPI 앱 초기화, StaticFiles 마운트, 전역 예외 핸들러, 라우터 등록
+│   │   ├── config.py              # .env 환경 변수 로드 및 필수 키 검증
+│   │   ├── exceptions.py          # 커스텀 예외 클래스 정의 (InvalidTickerError, AgentExecutionError 등)
+│   │   ├── schemas.py             # Pydantic v2 입출력 및 차트 이벤트 스키마
+│   │   ├── db/
+│   │   │   ├── bq_client.py       # BigQuery 클라이언트 초기화 및 테이블 자동 생성(DDL)
+│   │   │   └── repository.py      # BigQuery 파라미터화 쿼리 조회 및 적재(Append-Only)
+│   │   ├── services/
+│   │   │   ├── yfinance_tool.py   # 주가/거래량/재무/뉴스 조회 및 비거래일 날짜 보정(Snap) 도구
+│   │   │   └── grounding.py       # Gemini Google Search Grounding 수집 함수
+│   │   ├── agents/
+│   │   │   ├── base.py            # google-genai 클라이언트, Structured Output, 재시도/로깅 래퍼
+│   │   │   ├── catalyst.py        # Catalyst Investigator (Flash)
+│   │   │   ├── auditor.py         # Risk & Fact Auditor (Pro) + Python URL 교차 검증
+│   │   │   └── orchestrator.py    # 파이프라인 제어, 최대 1회 재조사 루프, SSE 제너레이터, CLI 진입점
+│   │   └── routers/
+│   │       ├── chart.py           # GET /api/v1/chart/{ticker} (1단계 렌더링용 즉시 응답)
+│   │       ├── analysis.py        # GET /api/v1/analyze/stream?ticker=... (SSE 2단계 분석 스트림)
+│   │       └── metrics.py         # GET /api/v1/metrics (에이전트 성능 로그 집계)
+│   └── scripts/
+│       └── test_tools.py          # 1단계 Python 도구(yfinance + Grounding) 단독 검증 CLI
+└── frontend/
+    └── index.html                 # Vanilla JS + Tailwind CDN + TradingView lightweight-charts@4.2.1
+```
+
+---
+
+## 3. 역할 분담 및 단방향 의존성 (`contracts/system_contract.json` 기준)
+서브에이전트 및 구현 계층은 순환 없는 단방향 의존성을 따른다:
+`data-quant` → `backend-agents` → `frontend-chart` → `sentinel`
+
+- **`data-quant`:** `yfinance` 정량·뉴스 수집, `None` 결측 방어, 비거래일 직후 거래일 보정(Snap) 및 `unmapped_evidences` 분리, BigQuery Append-Only 스키마·파라미터화 쿼리.
+- **`backend-agents`:** FastAPI 라우터, `google-genai` Structured Output 및 Developer API Key 경계, Flash/Pro 분업 및 최대 1회 재조사 루프, Python URL 교차 검증, `asyncio.to_thread` 블로킹 방지, SSE 예외 처리, 단일 Cloud Run 구성.
+- **`frontend-chart`:** 단일 `frontend/index.html`, `lightweight-charts@4.2.1` 2단계 렌더링, 시간 오름차순 마커 오버레이, 비거래일 라벨 표시, 마커 클릭 시 하단 카드 하이라이트, 상태별 UI 처리.
+- **`sentinel`:** 문서·계약 충돌 검토, 보안(`.env`/`*.json` 차단), 합성 데이터·URL 환각 방지, 투자 자문 오인 표현 및 면책 문구 검증 (`PASS` / `BLOCKED` / `미검증` 판정).
+- **계약 JSON 필수 최상위 키:** `project`, `phase`, `runtime`, `roles`, `invariants`, `api_contract`, `chart_event_schema` (미배포 `cloud_run_service_url`은 반드시 `null` 유지).
+
+---
+
+## 4. 핵심 API 및 데이터 계약
+1. **`GET /` (정적 웹 UI):** `frontend/index.html` 반환.
+2. **`GET /api/v1/chart/{ticker}` (1단계 즉시 응답):**
+   - 성공(200): `{ "ticker", "ohlcv": [{"time": "YYYY-MM-DD", "open", "high", "low", "close", "volume"}], "quant_snapshot": {...}, "ticker_news": [...] }`
+   - 실패(400): `{ "code": "INVALID_TICKER", "message": "..." }`
+3. **`GET /api/v1/analyze/stream?ticker={ticker}` (2단계 SSE — 브라우저 `EventSource` 호환):**
+   - `event: progress` → `{"step": "...", "message": "..."}`
+   - `event: result` → `{"ticker", "risk_level": "LOW|MODERATE|HIGH_RISK|SPECULATIVE", "summary_lines": [...], "catalysts": [...], "risks": [...], "chart_events": [...], "unmapped_evidences": [...], "reinvestigated": bool}`
+   - `event: error` → `{"code": "...", "message": "..."}`
+4. **`chart_events` 항목 필수 필드 (시간 오름차순 정렬 필수):**
+   - `snapped_date` (`"YYYY-MM-DD"`), `original_date` (`"YYYY-MM-DD"`), `is_non_trading_day` (`bool`), `non_trading_note` (`str | null`, 예: `"주말/비거래일 발생 → 직후 거래일 표기"`), `event_type` (`OFFICIAL` | `ANALYST_MEDIA` | `RUMOR_THEME` | `OFFICIAL_RISK`), `label` (`str`), `url` (`str`).
+5. **`GET /api/v1/metrics`:** `agent_logs` 집계 결과(모델별 평균 지연 시간, JSON 파싱 성공률, 재조사 비율) 반환.
+
+---
+
+## 5. 의존성 버전 정책 (Python 3.12 & Frontend CDN)
+- `opentelemetry` 관련 패키지 임의 고정 금지. 구버전 `google-generativeai` 설치 금지.
+
+### Backend (`requirements.txt`, Python 3.12)
+```text
+fastapi>=0.115,<1
+uvicorn>=0.30,<1
+pydantic>=2.9,<3
+python-dotenv>=1.0,<2
+google-genai>=2.34,<3
+google-cloud-bigquery>=3.26,<4
+google-auth>=2,<3
+httpx[socks]>=0.27,<1
+yfinance>=0.2.50,<1
+pandas>=2.2,<3
+```
+
+### Frontend (`frontend/index.html` CDN 고정)
+- **TradingView Lightweight Charts:** `https://unpkg.com/lightweight-charts@4.2.1/dist/lightweight-charts.standalone.production.js` (v4.2.1 명시적 고정)
+- **Tailwind CSS:** Play CDN 사용 (Node 빌드 미사용)
+
+---
+
+## 6. BigQuery 테이블 명세 (Location: `asia-northeast3`)
+데이터셋: `${BQ_DATASET}` (Append-Only `INSERT` 전용)
+1. `stock_audits`: `analysis_id` (STRING), `ticker` (STRING), `peak_date` (STRING), `risk_level` (STRING), `reinvestigated` (BOOL), `report_json` (JSON/STRING), `created_at` (TIMESTAMP)
+2. `agent_logs`: `analysis_id` (STRING), `ticker` (STRING), `agent_name` (STRING), `model_version` (STRING), `latency_ms` (INT64), `token_count` (INT64), `retry_count` (INT64), `json_valid` (BOOL), `error_message` (STRING), `created_at` (TIMESTAMP)
+
+---
+
+## 7. 환경 변수 (`.env.example`)
+```env
+GCP_PROJECT_ID=YOUR_PROJECT_ID
+BQ_DATASET=vettix_dataset
+BQ_LOCATION=asia-northeast3
+GEMINI_API_KEY=YOUR_ACTUAL_API_KEY
+GEMINI_FLASH_MODEL=gemini-3.5-flash-lite
+GEMINI_PRO_MODEL=gemini-4-neon
+```
