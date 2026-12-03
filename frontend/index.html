@@ -3,432 +3,740 @@
 <head>
   <meta charset="UTF-8" />
   <meta name="viewport" content="width=device-width, initial-scale=1.0" />
-  <title>Vettix — 미국 주식 급등 재료 팩트체크 &amp; 리스크 감사</title>
+  <title>Vettix — 미국 주식 재료 팩트체크 &amp; 리스크 감사</title>
+  <script>
+    (function () {
+      try {
+        var saved = localStorage.getItem("vettix_theme");
+        var prefersDark = window.matchMedia && window.matchMedia("(prefers-color-scheme: dark)").matches;
+        var theme = saved === "light" || saved === "dark" ? saved : (prefersDark ? "dark" : "light");
+        document.documentElement.classList.toggle("dark", theme === "dark");
+        document.documentElement.dataset.theme = theme;
+      } catch (_err) {
+        document.documentElement.classList.remove("dark");
+        document.documentElement.dataset.theme = "light";
+      }
+    })();
+  </script>
   <script src="https://cdn.tailwindcss.com"></script>
+  <script>
+    if (typeof tailwind !== "undefined") {
+      tailwind.config = { darkMode: "class" };
+    }
+  </script>
   <script src="https://unpkg.com/lightweight-charts@4.2.1/dist/lightweight-charts.standalone.production.js"></script>
   <style>
+    :root {
+      --bg-page: #F7F8FA;
+      --bg-surface: #FFFFFF;
+      --bg-subtle: #F2F4F7;
+      --bg-hover: #EBEEF2;
+      --border-hairline: #E5E7EB;
+      --border-strong: #D1D5DB;
+      --text-primary: #111827;
+      --text-secondary: #374151;
+      --text-muted: #6B7280;
+      --accent-verify: #047857;
+      --accent-link: #1D4ED8;
+      --highlight-ring: #1D4ED8;
+      --scrollbar-thumb: #D1D5DB;
+      --btn-bg: #111827;
+      --btn-hover: #1F2937;
+      --btn-text: #FFFFFF;
+      --tone-up: #047857;
+      --tone-down: #BE123C;
+      --tone-warn: #B45309;
+      --tone-info: #1D4ED8;
+      --badge-official-bg: rgba(4, 120, 87, 0.10);
+      --badge-official-border: rgba(4, 120, 87, 0.30);
+      --badge-analyst-bg: rgba(29, 78, 216, 0.10);
+      --badge-analyst-border: rgba(29, 78, 216, 0.30);
+      --badge-rumor-bg: rgba(180, 83, 9, 0.10);
+      --badge-rumor-border: rgba(180, 83, 9, 0.30);
+      --badge-risk-bg: rgba(190, 18, 60, 0.10);
+      --badge-risk-border: rgba(190, 18, 60, 0.30);
+      --badge-neutral-bg: rgba(107, 114, 128, 0.10);
+      --badge-neutral-border: rgba(107, 114, 128, 0.30);
+    }
+
+    html.dark {
+      --bg-page: #0C0F14;
+      --bg-surface: #131820;
+      --bg-subtle: #181F2A;
+      --bg-hover: #1E2735;
+      --border-hairline: #232A36;
+      --border-strong: #303949;
+      --text-primary: #E6EDF3;
+      --text-secondary: #C9D1D9;
+      --text-muted: #8B949E;
+      --accent-verify: #34D399;
+      --accent-link: #60A5FA;
+      --highlight-ring: #60A5FA;
+      --scrollbar-thumb: #303949;
+      --btn-bg: #E6EDF3;
+      --btn-hover: #FFFFFF;
+      --btn-text: #0C0F14;
+      --tone-up: #34D399;
+      --tone-down: #FB7185;
+      --tone-warn: #FBBF24;
+      --tone-info: #60A5FA;
+      --badge-official-bg: rgba(52, 211, 153, 0.12);
+      --badge-official-border: rgba(52, 211, 153, 0.30);
+      --badge-analyst-bg: rgba(96, 165, 250, 0.12);
+      --badge-analyst-border: rgba(96, 165, 250, 0.30);
+      --badge-rumor-bg: rgba(251, 191, 36, 0.12);
+      --badge-rumor-border: rgba(251, 191, 36, 0.30);
+      --badge-risk-bg: rgba(251, 113, 133, 0.12);
+      --badge-risk-border: rgba(251, 113, 133, 0.30);
+      --badge-neutral-bg: rgba(139, 148, 158, 0.14);
+      --badge-neutral-border: rgba(139, 148, 158, 0.30);
+    }
+
     html {
       scroll-behavior: smooth;
     }
+
     body {
-      background-color: #0b1120;
-      color: #e2e8f0;
-      font-family: -apple-system, BlinkMacSystemFont, "Segoe UI", Roboto, "Noto Sans KR", sans-serif;
+      background-color: var(--bg-page);
+      color: var(--text-primary);
+      font-family: -apple-system, BlinkMacSystemFont, "Pretendard", "Segoe UI", Roboto, "Noto Sans KR", sans-serif;
+      -webkit-font-smoothing: antialiased;
     }
+
+    .surface-card {
+      background-color: var(--bg-surface);
+      border: 1px solid var(--border-hairline);
+    }
+
+    .surface-subtle {
+      background-color: var(--bg-subtle);
+      border: 1px solid var(--border-hairline);
+    }
+
+    .hairline-divider {
+      border-color: var(--border-hairline);
+    }
+
+    .text-primary { color: var(--text-primary); }
+    .text-secondary { color: var(--text-secondary); }
+    .text-muted { color: var(--text-muted); }
+
+    .tone-up { color: var(--tone-up); }
+    .tone-down { color: var(--tone-down); }
+    .tone-warn { color: var(--tone-warn); }
+    .tone-info { color: var(--tone-info); }
+
+    .btn-primary {
+      background-color: var(--btn-bg);
+      color: var(--btn-text);
+    }
+    .btn-primary:hover {
+      background-color: var(--btn-hover);
+    }
+
+    .badge-official {
+      background-color: var(--badge-official-bg);
+      border-color: var(--badge-official-border);
+      color: var(--tone-up);
+    }
+    .badge-analyst {
+      background-color: var(--badge-analyst-bg);
+      border-color: var(--badge-analyst-border);
+      color: var(--tone-info);
+    }
+    .badge-rumor {
+      background-color: var(--badge-rumor-bg);
+      border-color: var(--badge-rumor-border);
+      color: var(--tone-warn);
+    }
+    .badge-risk {
+      background-color: var(--badge-risk-bg);
+      border-color: var(--badge-risk-border);
+      color: var(--tone-down);
+    }
+    .badge-neutral {
+      background-color: var(--badge-neutral-bg);
+      border-color: var(--badge-neutral-border);
+      color: var(--text-secondary);
+    }
+
     .tabular-nums {
       font-variant-numeric: tabular-nums;
     }
+
     .card-highlight-pulse {
-      outline: 2px solid #38bdf8;
-      box-shadow: 0 0 0 4px rgba(56, 189, 248, 0.25);
-      transition: outline-color 0.25s ease, box-shadow 0.25s ease;
+      outline: 2px solid var(--highlight-ring);
+      outline-offset: -1px;
+      background-color: var(--bg-subtle);
+      transition: outline-color 0.2s ease, background-color 0.2s ease;
     }
+
     @keyframes shimmer {
       0% { background-position: -200% 0; }
       100% { background-position: 200% 0; }
     }
+
     .skeleton-bar {
-      background: linear-gradient(90deg, #1e293b 25%, #334155 50%, #1e293b 75%);
+      background: linear-gradient(
+        90deg,
+        var(--bg-subtle) 25%,
+        var(--border-hairline) 50%,
+        var(--bg-subtle) 75%
+      );
       background-size: 200% 100%;
       animation: shimmer 1.4s infinite linear;
     }
+
+    @media (min-width: 1024px) {
+      #right-evidence-pane::-webkit-scrollbar {
+        width: 6px;
+      }
+      #right-evidence-pane::-webkit-scrollbar-track {
+        background: transparent;
+      }
+      #right-evidence-pane::-webkit-scrollbar-thumb {
+        background-color: var(--scrollbar-thumb);
+        border-radius: 3px;
+      }
+    }
   </style>
 </head>
-<body class="min-h-screen flex flex-col pb-24">
-  <!-- Header & Search Bar -->
-  <header class="sticky top-0 z-30 border-b border-slate-800 bg-slate-950/90 backdrop-blur">
-    <div class="max-w-7xl mx-auto px-4 sm:px-6 py-3 flex flex-col md:flex-row md:items-center md:justify-between gap-3">
-      <div class="flex items-center justify-between">
-        <div class="flex items-center gap-3">
-          <div class="w-9 h-9 rounded-lg bg-emerald-500/15 border border-emerald-500/40 flex items-center justify-center text-emerald-400 font-bold text-lg">
-            V
-          </div>
-          <div>
-            <h1 class="text-lg font-bold tracking-tight text-white">Vettix</h1>
-            <p class="text-xs text-slate-400">US Equity (NYSE/NASDAQ) Catalyst Fact-Check &amp; Risk Auditor</p>
-          </div>
-        </div>
-        <button
-          id="metrics-toggle-btn"
-          type="button"
-          class="md:hidden px-3 py-1.5 rounded-lg text-xs font-medium bg-slate-900 border border-slate-700 text-slate-300 hover:text-white hover:border-slate-500 transition"
+<body class="min-h-screen flex flex-col pb-20">
+  <!-- Global Sticky Header -->
+  <header class="sticky top-0 z-30 border-b hairline-divider" style="background-color: var(--bg-surface);">
+    <div class="max-w-[1440px] mx-auto px-4 sm:px-6 h-14 flex items-center justify-between gap-3">
+      <!-- Left: Minimal Geometric SVG Icon + Vettix Wordmark (Home Return) -->
+      <button
+        id="brand-home-btn"
+        type="button"
+        title="홈 화면으로 이동"
+        class="inline-flex items-center gap-2.5 text-left rounded-md px-1.5 py-1 -ml-1.5 hover:bg-[var(--bg-subtle)] transition focus:outline-none focus:ring-2 focus:ring-emerald-600/40"
+      >
+        <svg
+          width="24"
+          height="24"
+          viewBox="0 0 24 24"
+          fill="none"
+          aria-hidden="true"
+          class="shrink-0"
         >
-          시스템 메트릭
-        </button>
-      </div>
+          <rect
+            x="2"
+            y="2"
+            width="20"
+            height="20"
+            rx="5"
+            stroke="currentColor"
+            stroke-width="1.5"
+            style="color: var(--border-strong);"
+          />
+          <path
+            d="M6.5 9.5L10.8 15.8L16.8 8.2"
+            stroke="currentColor"
+            stroke-width="1.9"
+            stroke-linecap="round"
+            stroke-linejoin="round"
+            style="color: var(--text-primary);"
+          />
+          <circle
+            cx="17.2"
+            cy="7.8"
+            r="1.9"
+            style="fill: var(--accent-verify);"
+          />
+        </svg>
+        <span class="flex items-baseline gap-2">
+          <span class="text-base font-bold tracking-tight text-primary">Vettix</span>
+          <span class="hidden sm:inline text-[11px] font-medium tracking-wide uppercase text-muted">
+            US Equity Fact-Check
+          </span>
+        </span>
+      </button>
 
-      <div class="flex items-center gap-2 flex-1 md:max-w-xl">
-        <form id="search-form" class="flex items-center gap-2 w-full" novalidate>
-          <label for="ticker-input" class="sr-only">미국 주식 티커 입력</label>
+      <!-- Right: Result-only Re-Search + Metrics + Theme Toggle -->
+      <div class="flex items-center gap-2">
+        <form id="header-search-form" class="hidden items-center gap-1.5" novalidate>
+          <label for="header-ticker-input" class="sr-only">종목 티커 재검색</label>
           <input
-            id="ticker-input"
+            id="header-ticker-input"
             type="text"
             maxlength="15"
             autocomplete="off"
             spellcheck="false"
-            placeholder="미국 주식 티커 입력 (예: NVDA, AAPL, TSLA)"
-            class="flex-1 rounded-lg bg-slate-900 border border-slate-700 px-3.5 py-2 text-sm text-white placeholder-slate-500 uppercase tracking-wide focus:outline-none focus:ring-2 focus:ring-emerald-500/60 focus:border-emerald-500"
+            placeholder="티커 (NVDA)"
+            class="w-28 sm:w-36 h-8 rounded-md px-2.5 text-xs font-medium uppercase tracking-wide tabular-nums border hairline-divider focus:outline-none focus:border-emerald-600 dark:focus:border-emerald-400"
+            style="background-color: var(--bg-subtle); color: var(--text-primary);"
           />
           <button
-            id="search-submit-btn"
+            id="header-search-submit-btn"
             type="submit"
-            class="px-4 py-2 rounded-lg bg-emerald-600 hover:bg-emerald-500 active:bg-emerald-700 text-white text-sm font-semibold transition whitespace-nowrap disabled:opacity-50 disabled:cursor-not-allowed"
+            class="btn-primary h-8 px-3 rounded-md text-xs font-semibold transition whitespace-nowrap"
           >
-            팩트체크 분석
+            팩트체크
           </button>
         </form>
+
         <button
-          id="metrics-toggle-btn-desktop"
+          id="metrics-toggle-btn"
           type="button"
-          class="hidden md:inline-flex items-center px-3 py-2 rounded-lg text-xs font-medium bg-slate-900 border border-slate-700 text-slate-300 hover:text-white hover:border-slate-500 transition whitespace-nowrap"
+          aria-expanded="false"
+          class="h-8 px-2.5 rounded-md text-xs font-medium border hairline-divider text-secondary hover:bg-[var(--bg-subtle)] transition whitespace-nowrap"
         >
-          시스템 메트릭
+          메트릭
+        </button>
+
+        <button
+          id="theme-toggle-btn"
+          type="button"
+          aria-label="테마 전환"
+          class="h-8 px-2.5 rounded-md inline-flex items-center gap-1.5 text-xs font-medium border hairline-divider text-secondary hover:bg-[var(--bg-subtle)] transition whitespace-nowrap"
+        >
+          <svg id="theme-icon-sun" class="hidden w-3.5 h-3.5" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" aria-hidden="true">
+            <circle cx="12" cy="12" r="4"></circle>
+            <path d="M12 2v2M12 20v2M4.93 4.93l1.41 1.41M17.66 17.66l1.41 1.41M2 12h2M20 12h2M6.34 17.66l-1.41 1.41M19.07 4.93l-1.41 1.41"></path>
+          </svg>
+          <svg id="theme-icon-moon" class="w-3.5 h-3.5" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" aria-hidden="true">
+            <path d="M21 12.79A9 9 0 1 1 11.21 3 7 7 0 0 0 21 12.79z"></path>
+          </svg>
+          <span id="theme-toggle-label" class="hidden sm:inline">다크</span>
         </button>
       </div>
     </div>
   </header>
 
-  <!-- Optional On-Demand System Metrics Drawer -->
-  <section id="metrics-panel" class="hidden border-b border-slate-800 bg-slate-900/95">
-    <div class="max-w-7xl mx-auto px-4 sm:px-6 py-4">
-      <div class="flex items-center justify-between mb-3">
+  <!-- Optional On-Demand System Metrics Drawer (/api/v1/metrics) -->
+  <section id="metrics-panel" class="hidden border-b hairline-divider" style="background-color: var(--bg-surface);">
+    <div class="max-w-[1440px] mx-auto px-4 sm:px-6 py-4">
+      <div class="flex items-center justify-between mb-3 gap-2">
         <div class="flex items-center gap-2">
-          <h2 class="text-sm font-semibold text-slate-100">BigQuery 에이전트 운영 메트릭 (최근 30일)</h2>
-          <span id="metrics-status-badge" class="text-xs px-2 py-0.5 rounded bg-slate-800 text-slate-400">조회 대기</span>
+          <h2 class="text-xs font-semibold text-primary uppercase tracking-wide">
+            BigQuery 에이전트 운영 메트릭 (최근 30일)
+          </h2>
+          <span
+            id="metrics-status-badge"
+            class="text-[11px] px-2 py-0.5 rounded-md surface-subtle text-muted tabular-nums"
+          >
+            조회 대기
+          </span>
         </div>
-        <div class="flex items-center gap-2">
+        <div class="flex items-center gap-1.5">
           <button
             id="metrics-refresh-btn"
             type="button"
-            class="text-xs px-2.5 py-1 rounded bg-slate-800 hover:bg-slate-700 text-slate-200 border border-slate-700"
+            class="text-xs px-2.5 py-1 rounded-md border hairline-divider text-secondary hover:bg-[var(--bg-subtle)] transition"
           >
             새로고침
           </button>
           <button
             id="metrics-close-btn"
             type="button"
-            class="text-xs px-2.5 py-1 rounded bg-slate-800 hover:bg-slate-700 text-slate-400"
+            class="text-xs px-2.5 py-1 rounded-md border hairline-divider text-muted hover:bg-[var(--bg-subtle)] transition"
           >
             닫기
           </button>
         </div>
       </div>
-      <div id="metrics-content" class="text-xs text-slate-300"></div>
+      <div id="metrics-content" class="text-xs text-secondary"></div>
     </div>
   </section>
 
   <!-- Main Workspace -->
-  <main class="flex-1 max-w-7xl w-full mx-auto px-4 sm:px-6 py-6 space-y-6">
+  <main class="flex-1 max-w-[1440px] w-full mx-auto px-4 sm:px-6 py-5 sm:py-6 space-y-4">
     <!-- Client-side Input Validation Notice -->
     <div
       id="input-validation-banner"
       role="alert"
-      class="hidden rounded-lg border border-amber-500/40 bg-amber-950/40 px-4 py-3 text-sm text-amber-200"
+      class="hidden rounded-lg border border-amber-500/40 bg-amber-500/10 px-4 py-2.5 text-xs sm:text-sm text-amber-800 dark:text-amber-300"
     ></div>
 
-    <!-- STATE 1: INITIAL -->
-    <section id="state-initial" class="rounded-2xl border border-slate-800 bg-slate-900/60 p-8 sm:p-10 text-center space-y-6">
-      <div class="max-w-2xl mx-auto space-y-3">
-        <span class="inline-flex items-center gap-1.5 rounded-full bg-emerald-500/10 border border-emerald-500/30 px-3 py-1 text-xs font-medium text-emerald-300">
-          2단계 실시간 팩트체크 파이프라인
-        </span>
-        <h2 class="text-2xl sm:text-3xl font-bold text-white tracking-tight">
-          미국 급등주 재료 검증 및 재무·오버행 리스크 감사
-        </h2>
-        <p class="text-sm text-slate-400 leading-relaxed">
-          NYSE / NASDAQ 상장 주식 티커를 입력하면 1단계로 최근 60거래일 일간 캔들스틱 차트와 정량 스냅샷을 즉시 표시하고,
-          2단계로 멀티 에이전트(Catalyst Investigator &amp; Risk Auditor)가 출처 URL 교차 검증과 비거래일 날짜 보정을 수행해 차트 위에 마커를 합성합니다.
+    <!-- STATE 1: INITIAL (HOME SCREEN) -->
+    <section id="state-initial" class="py-10 sm:py-16">
+      <div class="max-w-2xl mx-auto surface-card rounded-[10px] p-6 sm:p-10 space-y-6">
+        <div class="space-y-2.5 text-center">
+          <div class="inline-flex items-center gap-2 px-2.5 py-1 rounded-md surface-subtle text-[11px] font-medium text-muted tracking-wide uppercase">
+            <span class="w-1.5 h-1.5 rounded-full" style="background-color: var(--accent-verify);"></span>
+            NYSE · NASDAQ 재료 팩트체크 &amp; 리스크 감사
+          </div>
+          <h1 class="text-xl sm:text-2xl font-bold tracking-tight text-primary">
+            미국 급등주 재료의 실체와 재무·오버행 리스크를 교차 검증합니다
+          </h1>
+          <p class="text-xs sm:text-sm text-muted leading-relaxed">
+            티커를 입력하면 60거래일 일간 차트·핵심 재무 스냅샷을 즉시 띄우고, 멀티 에이전트가 공시·언론·루머 출처 URL과 미국 동부시간(ET) 발생일을 검증해 차트에 매핑합니다.
+          </p>
+        </div>
+
+        <form id="home-search-form" class="flex flex-col sm:flex-row items-stretch sm:items-center gap-2" novalidate>
+          <label for="home-ticker-input" class="sr-only">미국 주식 티커 입력</label>
+          <input
+            id="home-ticker-input"
+            type="text"
+            maxlength="15"
+            autocomplete="off"
+            spellcheck="false"
+            placeholder="미국 주식 티커 입력 (예: NVDA, TSLA, AAPL)"
+            class="flex-1 h-11 rounded-lg px-3.5 text-sm font-medium uppercase tracking-wide tabular-nums border hairline-divider focus:outline-none focus:border-emerald-600 dark:focus:border-emerald-400"
+            style="background-color: var(--bg-subtle); color: var(--text-primary);"
+          />
+          <button
+            id="home-search-submit-btn"
+            type="submit"
+            class="btn-primary h-11 px-6 rounded-lg text-sm font-semibold transition whitespace-nowrap"
+          >
+            팩트체크
+          </button>
+        </form>
+
+        <div class="flex flex-wrap items-center justify-center gap-1.5 pt-1">
+          <span class="text-xs text-muted mr-1">추천 티커</span>
+          <button type="button" data-quick-ticker="NVDA" class="quick-ticker-btn px-2.5 py-1 rounded-md surface-subtle hover:bg-[var(--bg-hover)] text-xs font-semibold text-primary tabular-nums transition">NVDA</button>
+          <button type="button" data-quick-ticker="TSLA" class="quick-ticker-btn px-2.5 py-1 rounded-md surface-subtle hover:bg-[var(--bg-hover)] text-xs font-semibold text-primary tabular-nums transition">TSLA</button>
+          <button type="button" data-quick-ticker="AAPL" class="quick-ticker-btn px-2.5 py-1 rounded-md surface-subtle hover:bg-[var(--bg-hover)] text-xs font-semibold text-primary tabular-nums transition">AAPL</button>
+          <button type="button" data-quick-ticker="PLTR" class="quick-ticker-btn px-2.5 py-1 rounded-md surface-subtle hover:bg-[var(--bg-hover)] text-xs font-semibold text-primary tabular-nums transition">PLTR</button>
+          <button type="button" data-quick-ticker="AMD" class="quick-ticker-btn px-2.5 py-1 rounded-md surface-subtle hover:bg-[var(--bg-hover)] text-xs font-semibold text-primary tabular-nums transition">AMD</button>
+        </div>
+
+        <p class="text-[11px] text-muted text-center pt-2 border-t hairline-divider">
+          지원 대상: 미국 NYSE/NASDAQ 상장 일반 주식(최근 20거래일 이상) · 한국 주식(.KS/.KQ) 및 암호화폐(-USD) 제외
         </p>
       </div>
-
-      <div class="flex flex-wrap items-center justify-center gap-2">
-        <span class="text-xs text-slate-500 mr-1">빠른 조회:</span>
-        <button type="button" data-quick-ticker="NVDA" class="quick-ticker-btn px-3 py-1.5 rounded-lg bg-slate-800 hover:bg-slate-700 border border-slate-700 text-xs font-semibold text-slate-200 transition">NVDA</button>
-        <button type="button" data-quick-ticker="AAPL" class="quick-ticker-btn px-3 py-1.5 rounded-lg bg-slate-800 hover:bg-slate-700 border border-slate-700 text-xs font-semibold text-slate-200 transition">AAPL</button>
-        <button type="button" data-quick-ticker="TSLA" class="quick-ticker-btn px-3 py-1.5 rounded-lg bg-slate-800 hover:bg-slate-700 border border-slate-700 text-xs font-semibold text-slate-200 transition">TSLA</button>
-        <button type="button" data-quick-ticker="MSFT" class="quick-ticker-btn px-3 py-1.5 rounded-lg bg-slate-800 hover:bg-slate-700 border border-slate-700 text-xs font-semibold text-slate-200 transition">MSFT</button>
-      </div>
-
-      <div class="grid grid-cols-1 md:grid-cols-3 gap-4 text-left max-w-4xl mx-auto pt-2">
-        <div class="rounded-xl border border-slate-800 bg-slate-950/60 p-4 space-y-1.5">
-          <div class="text-xs font-semibold text-emerald-400">STEP 1 · 즉시 정량 차트</div>
-          <p class="text-xs text-slate-400 leading-relaxed">
-            yfinance 60거래일 일봉 캔들·거래량과 등락률, 거래량 배수, 시총, 현금·부채·순이익 스냅샷을 즉시 확인합니다.
-          </p>
-        </div>
-        <div class="rounded-xl border border-slate-800 bg-slate-950/60 p-4 space-y-1.5">
-          <div class="text-xs font-semibold text-sky-400">STEP 2 · 멀티 에이전트 감사</div>
-          <p class="text-xs text-slate-400 leading-relaxed">
-            공식 공시·언론·루머 분류 및 유상증자·S-3 등 오버행 리스크를 감사하고, 근거 부족 시 최대 1회 자동 재조사합니다.
-          </p>
-        </div>
-        <div class="rounded-xl border border-slate-800 bg-slate-950/60 p-4 space-y-1.5">
-          <div class="text-xs font-semibold text-amber-400">STEP 3 · ET 날짜 보정 &amp; URL 검증</div>
-          <p class="text-xs text-slate-400 leading-relaxed">
-            실존 URL만 교차 검증하여 통과시키고, 미국 동부시간(ET) 주말·공휴일 이벤트는 직후 거래일로 보정해 마킹합니다.
-          </p>
-        </div>
-      </div>
-
-      <p class="text-xs text-slate-500">
-        지원 대상: 미국 상장 일반 주식(NYSE/NASDAQ, 최근 20거래일 이상) · 한국 주식(.KS/.KQ) 및 암호화폐(-USD) 제외
-      </p>
     </section>
 
     <!-- STATE 2: CHART LOADING -->
-    <section id="state-chart-loading" class="hidden space-y-5" aria-live="polite">
-      <div class="rounded-xl border border-slate-800 bg-slate-900/80 p-5 flex items-center gap-3">
-        <div class="w-5 h-5 rounded-full border-2 border-emerald-400 border-t-transparent animate-spin shrink-0"></div>
+    <section id="state-chart-loading" class="hidden space-y-4" aria-live="polite">
+      <div class="surface-card rounded-lg p-4 flex items-center gap-3">
+        <div class="w-4 h-4 rounded-full border-2 border-emerald-600 dark:border-emerald-400 border-t-transparent animate-spin shrink-0"></div>
         <div>
-          <p id="chart-loading-title" class="text-sm font-semibold text-white">1단계 주가 차트 및 정량 스냅샷 조회 중...</p>
-          <p class="text-xs text-slate-400">미국 상장 주식(NYSE/NASDAQ) 검증 및 최근 60거래일 데이터를 불러오고 있습니다.</p>
+          <p id="chart-loading-title" class="text-sm font-semibold text-primary">1단계 주가 차트 및 정량 스냅샷 조회 중...</p>
+          <p class="text-xs text-muted">미국 상장 주식(NYSE/NASDAQ) 도메인 검증 및 최근 60거래일 데이터를 불러오고 있습니다.</p>
         </div>
       </div>
-      <div class="grid grid-cols-2 sm:grid-cols-3 lg:grid-cols-6 gap-3">
-        <div class="h-20 rounded-xl skeleton-bar"></div>
-        <div class="h-20 rounded-xl skeleton-bar"></div>
-        <div class="h-20 rounded-xl skeleton-bar"></div>
-        <div class="h-20 rounded-xl skeleton-bar"></div>
-        <div class="h-20 rounded-xl skeleton-bar"></div>
-        <div class="h-20 rounded-xl skeleton-bar"></div>
+      <div class="grid grid-cols-1 lg:grid-cols-2 gap-5">
+        <div class="space-y-3">
+          <div class="h-[380px] rounded-lg skeleton-bar border hairline-divider"></div>
+          <div class="grid grid-cols-3 gap-2">
+            <div class="h-16 rounded-lg skeleton-bar border hairline-divider"></div>
+            <div class="h-16 rounded-lg skeleton-bar border hairline-divider"></div>
+            <div class="h-16 rounded-lg skeleton-bar border hairline-divider"></div>
+            <div class="h-16 rounded-lg skeleton-bar border hairline-divider"></div>
+            <div class="h-16 rounded-lg skeleton-bar border hairline-divider"></div>
+            <div class="h-16 rounded-lg skeleton-bar border hairline-divider"></div>
+          </div>
+        </div>
+        <div class="space-y-3">
+          <div class="h-28 rounded-lg skeleton-bar border hairline-divider"></div>
+          <div class="h-44 rounded-lg skeleton-bar border hairline-divider"></div>
+          <div class="h-44 rounded-lg skeleton-bar border hairline-divider"></div>
+        </div>
       </div>
-      <div class="h-[420px] rounded-2xl skeleton-bar"></div>
     </section>
 
     <!-- STATE 6: INVALID_TICKER ERROR -->
-    <section id="state-invalid-ticker" class="hidden rounded-2xl border border-rose-500/40 bg-rose-950/25 p-6 sm:p-8 space-y-4" role="alert">
+    <section id="state-invalid-ticker" class="hidden max-w-2xl mx-auto surface-card rounded-[10px] p-6 space-y-4 border-rose-500/40" role="alert">
       <div class="flex items-start gap-3">
-        <span class="px-2.5 py-1 rounded-md bg-rose-500/20 border border-rose-500/40 text-xs font-bold text-rose-300">INVALID_TICKER</span>
+        <span class="px-2 py-0.5 rounded-md bg-rose-500/10 border border-rose-500/30 text-[11px] font-bold text-rose-700 dark:text-rose-300 tabular-nums shrink-0">
+          INVALID_TICKER
+        </span>
         <div class="space-y-1.5">
-          <h2 class="text-lg font-bold text-white">유효하지 않거나 지원하지 않는 티커입니다</h2>
-          <p id="invalid-ticker-message" class="text-sm text-rose-200"></p>
-          <p class="text-xs text-slate-400 pt-1">
+          <h2 class="text-base font-bold text-primary">유효하지 않거나 지원하지 않는 티커입니다</h2>
+          <p id="invalid-ticker-message" class="text-sm text-rose-700 dark:text-rose-300"></p>
+          <p class="text-xs text-muted pt-1 leading-relaxed">
             Vettix는 미국 NYSE/NASDAQ 상장 일반 주식(최근 20거래일 이상 일봉 데이터 보유 종목)만 지원합니다.
             한국 주식(.KS/.KQ), 암호화폐(-USD), 지수(^GSPC), ETF 등은 분석 대상에서 제외됩니다.
           </p>
         </div>
       </div>
-      <div class="flex flex-wrap items-center gap-2 pt-2">
-        <span class="text-xs text-slate-400">지원 티커 예시:</span>
-        <button type="button" data-quick-ticker="NVDA" class="quick-ticker-btn px-3 py-1 rounded bg-slate-800 hover:bg-slate-700 text-xs font-semibold text-slate-200">NVDA</button>
-        <button type="button" data-quick-ticker="AAPL" class="quick-ticker-btn px-3 py-1 rounded bg-slate-800 hover:bg-slate-700 text-xs font-semibold text-slate-200">AAPL</button>
-        <button type="button" data-quick-ticker="MSFT" class="quick-ticker-btn px-3 py-1 rounded bg-slate-800 hover:bg-slate-700 text-xs font-semibold text-slate-200">MSFT</button>
+      <div class="flex flex-wrap items-center gap-1.5 pt-2 border-t hairline-divider">
+        <span class="text-xs text-muted mr-1">지원 티커 예시</span>
+        <button type="button" data-quick-ticker="NVDA" class="quick-ticker-btn px-2.5 py-1 rounded-md surface-subtle hover:bg-[var(--bg-hover)] text-xs font-semibold text-primary tabular-nums transition">NVDA</button>
+        <button type="button" data-quick-ticker="TSLA" class="quick-ticker-btn px-2.5 py-1 rounded-md surface-subtle hover:bg-[var(--bg-hover)] text-xs font-semibold text-primary tabular-nums transition">TSLA</button>
+        <button type="button" data-quick-ticker="AAPL" class="quick-ticker-btn px-2.5 py-1 rounded-md surface-subtle hover:bg-[var(--bg-hover)] text-xs font-semibold text-primary tabular-nums transition">AAPL</button>
+        <button type="button" data-quick-ticker="PLTR" class="quick-ticker-btn px-2.5 py-1 rounded-md surface-subtle hover:bg-[var(--bg-hover)] text-xs font-semibold text-primary tabular-nums transition">PLTR</button>
+        <button type="button" data-quick-ticker="AMD" class="quick-ticker-btn px-2.5 py-1 rounded-md surface-subtle hover:bg-[var(--bg-hover)] text-xs font-semibold text-primary tabular-nums transition">AMD</button>
       </div>
     </section>
 
     <!-- STATE 7-A: STAGE 1 CHART NETWORK / SERVER ERROR -->
-    <section id="state-stage1-error" class="hidden rounded-2xl border border-amber-500/40 bg-amber-950/20 p-6 sm:p-8 space-y-4" role="alert">
+    <section id="state-stage1-error" class="hidden max-w-2xl mx-auto surface-card rounded-[10px] p-6 space-y-4 border-amber-500/40" role="alert">
       <div class="flex items-start justify-between gap-4 flex-wrap">
         <div class="space-y-1.5">
-          <span id="stage1-error-code" class="inline-block px-2.5 py-0.5 rounded bg-amber-500/20 border border-amber-500/40 text-xs font-bold text-amber-300">NETWORK_ERROR</span>
-          <h2 class="text-lg font-bold text-white">1단계 주가·정량 데이터 조회에 실패했습니다</h2>
-          <p id="stage1-error-message" class="text-sm text-amber-200"></p>
+          <span id="stage1-error-code" class="inline-block px-2 py-0.5 rounded-md bg-amber-500/10 border border-amber-500/30 text-[11px] font-bold text-amber-800 dark:text-amber-300 tabular-nums">
+            NETWORK_ERROR
+          </span>
+          <h2 class="text-base font-bold text-primary">1단계 주가·정량 데이터 조회에 실패했습니다</h2>
+          <p id="stage1-error-message" class="text-sm text-secondary"></p>
         </div>
         <button
           id="stage1-retry-btn"
           type="button"
-          class="px-4 py-2 rounded-lg bg-amber-600 hover:bg-amber-500 text-white text-sm font-semibold transition"
+          class="btn-primary px-4 py-2 rounded-lg text-xs font-semibold transition"
         >
           다시 시도
         </button>
       </div>
     </section>
 
-    <!-- ACTIVE WORKSPACE (Stage 1 Chart + Quant Snapshot ALWAYS preserved across States 3, 4, 5, 7-B) -->
-    <div id="workspace-container" class="hidden space-y-6">
-      <!-- Ticker Summary Header & Marker Legend -->
-      <section class="rounded-2xl border border-slate-800 bg-slate-900/70 p-4 sm:p-5 space-y-4">
-        <div class="flex flex-col lg:flex-row lg:items-center lg:justify-between gap-3">
-          <div class="flex flex-wrap items-center gap-3">
-            <h2 id="active-ticker-heading" class="text-2xl font-extrabold tracking-tight text-white"></h2>
-            <span id="active-peak-date-badge" class="text-xs px-2.5 py-1 rounded-full bg-slate-800 border border-slate-700 text-slate-300 tabular-nums"></span>
-            <span id="active-risk-badge" class="hidden text-xs font-bold px-2.5 py-1 rounded-full border"></span>
-            <span id="active-reinvest-badge" class="hidden text-xs font-medium px-2.5 py-1 rounded-full bg-indigo-500/15 border border-indigo-500/40 text-indigo-300"></span>
-          </div>
-
-          <!-- Marker Color Legend -->
-          <div class="flex flex-wrap items-center gap-3 text-xs text-slate-300">
-            <span class="inline-flex items-center gap-1.5">
-              <span class="w-2.5 h-2.5 rounded-full bg-emerald-500"></span>공식 호재 (OFFICIAL)
-            </span>
-            <span class="inline-flex items-center gap-1.5">
-              <span class="w-2.5 h-2.5 rounded-full bg-blue-500"></span>애널리스트·언론 (ANALYST_MEDIA)
-            </span>
-            <span class="inline-flex items-center gap-1.5">
-              <span class="w-2.5 h-2.5 rounded-full bg-yellow-400"></span>루머·테마 (RUMOR_THEME)
-            </span>
-            <span class="inline-flex items-center gap-1.5">
-              <span class="w-2.5 h-2.5 rounded-full bg-red-500"></span>오버행·악재 (OFFICIAL_RISK)
-            </span>
-          </div>
+    <!-- ACTIVE WORKSPACE (Stage 1 Left + Stage 2 Right on lg+, Stacked Single Column < lg) -->
+    <div id="workspace-container" class="hidden space-y-4">
+      <!-- Compact Ticker Meta Strip -->
+      <div class="surface-card rounded-lg px-4 py-3 flex flex-wrap items-center justify-between gap-2.5">
+        <div class="flex flex-wrap items-center gap-2">
+          <h2 id="active-ticker-heading" class="text-xl font-bold tracking-tight text-primary tabular-nums"></h2>
+          <span id="active-peak-date-badge" class="text-xs px-2 py-0.5 rounded-md surface-subtle text-muted tabular-nums"></span>
+          <span id="active-risk-badge" class="hidden text-xs font-semibold px-2.5 py-0.5 rounded-md border"></span>
+          <span id="active-reinvest-badge" class="hidden text-xs font-medium px-2 py-0.5 rounded-md surface-subtle text-secondary"></span>
         </div>
+        <span id="summary-meta-text" class="text-xs text-muted tabular-nums"></span>
+      </div>
 
-        <!-- 6 Quant Snapshot Cards -->
-        <div id="quant-snapshot-grid" class="grid grid-cols-2 sm:grid-cols-3 lg:grid-cols-6 gap-3">
-          <div class="rounded-xl border border-slate-800 bg-slate-950/70 p-3.5">
-            <div class="text-xs text-slate-400">당일 등락률</div>
-            <div id="metric-price-change" class="mt-1 text-base font-bold tabular-nums text-white">-</div>
-          </div>
-          <div class="rounded-xl border border-slate-800 bg-slate-950/70 p-3.5">
-            <div class="text-xs text-slate-400">거래량 배수 (vs 20일)</div>
-            <div id="metric-volume-ratio" class="mt-1 text-base font-bold tabular-nums text-white">-</div>
-          </div>
-          <div class="rounded-xl border border-slate-800 bg-slate-950/70 p-3.5">
-            <div class="text-xs text-slate-400">시가총액</div>
-            <div id="metric-market-cap" class="mt-1 text-base font-bold tabular-nums text-white">-</div>
-          </div>
-          <div class="rounded-xl border border-slate-800 bg-slate-950/70 p-3.5">
-            <div class="text-xs text-slate-400">현금성 자산</div>
-            <div id="metric-cash" class="mt-1 text-base font-bold tabular-nums text-white">-</div>
-          </div>
-          <div class="rounded-xl border border-slate-800 bg-slate-950/70 p-3.5">
-            <div class="text-xs text-slate-400">총부채</div>
-            <div id="metric-debt" class="mt-1 text-base font-bold tabular-nums text-white">-</div>
-          </div>
-          <div class="rounded-xl border border-slate-800 bg-slate-950/70 p-3.5">
-            <div class="text-xs text-slate-400">최근 분기 순이익</div>
-            <div id="metric-net-income" class="mt-1 text-base font-bold tabular-nums text-white">-</div>
-          </div>
-        </div>
+      <!-- Responsive 50:50 Split Grid -->
+      <div class="grid grid-cols-1 lg:grid-cols-2 gap-5 items-start">
+        <!-- LEFT PANE: Chart + Marker Filter + 3x2 Quant Snapshot + Executive Summary -->
+        <div class="min-w-0 space-y-4">
+          <!-- Chart Card -->
+          <section class="surface-card rounded-[10px] p-4 space-y-3">
+            <div class="flex flex-wrap items-center justify-between gap-2">
+              <div class="flex items-center gap-2 flex-wrap">
+                <h3 class="text-xs font-semibold uppercase tracking-wide text-secondary">
+                  일간 캔들스틱 · 거래량 (ET)
+                </h3>
+                <button
+                  id="chart-reset-60d-btn"
+                  type="button"
+                  class="px-2 py-0.5 rounded-md surface-subtle hover:bg-[var(--bg-hover)] text-[11px] font-medium text-secondary transition"
+                >
+                  최근 60거래일 보기
+                </button>
+              </div>
+              <span id="chart-marker-hint" class="text-[11px] text-muted">
+                분석 완료 후 마커를 클릭하면 우측 상세 카드로 이동합니다.
+              </span>
+            </div>
 
-        <!-- TradingView Lightweight Charts Container -->
-        <div class="space-y-2">
-          <div class="flex flex-wrap items-center justify-between gap-2 text-xs text-slate-400">
-            <div class="flex flex-wrap items-center gap-2">
-              <span id="chart-subtitle">일간 캔들스틱 &amp; 거래량 (미국 동부시간 ET 기준 · 휠/드래그로 이전 날짜 축소·이동 가능)</span>
+            <!-- Interactive Marker Filter Toggle Bar (4 types) -->
+            <div id="marker-filter-bar" class="flex flex-wrap items-center gap-1.5" role="group" aria-label="차트 마커 필터">
               <button
-                id="chart-reset-60d-btn"
                 type="button"
-                class="px-2 py-0.5 rounded bg-slate-800 hover:bg-slate-700 border border-slate-700 text-[11px] font-medium text-slate-200 transition"
+                data-marker-filter="OFFICIAL"
+                aria-pressed="true"
+                class="marker-filter-btn inline-flex items-center gap-1.5 px-2.5 py-1 rounded-md text-xs font-medium border transition"
               >
-                최근 60거래일 보기
+                <span data-filter-dot="OFFICIAL" class="w-2 h-2 rounded-full shrink-0"></span>
+                <span>호재(공식)</span>
+                <span data-filter-count="OFFICIAL" class="text-[11px] text-muted tabular-nums">0</span>
+              </button>
+              <button
+                type="button"
+                data-marker-filter="OFFICIAL_RISK"
+                aria-pressed="true"
+                class="marker-filter-btn inline-flex items-center gap-1.5 px-2.5 py-1 rounded-md text-xs font-medium border transition"
+              >
+                <span data-filter-dot="OFFICIAL_RISK" class="w-2 h-2 rounded-full shrink-0"></span>
+                <span>악재</span>
+                <span data-filter-count="OFFICIAL_RISK" class="text-[11px] text-muted tabular-nums">0</span>
+              </button>
+              <button
+                type="button"
+                data-marker-filter="ANALYST_MEDIA"
+                aria-pressed="true"
+                class="marker-filter-btn inline-flex items-center gap-1.5 px-2.5 py-1 rounded-md text-xs font-medium border transition"
+              >
+                <span data-filter-dot="ANALYST_MEDIA" class="w-2 h-2 rounded-full shrink-0"></span>
+                <span>애널리스트</span>
+                <span data-filter-count="ANALYST_MEDIA" class="text-[11px] text-muted tabular-nums">0</span>
+              </button>
+              <button
+                type="button"
+                data-marker-filter="RUMOR_THEME"
+                aria-pressed="true"
+                class="marker-filter-btn inline-flex items-center gap-1.5 px-2.5 py-1 rounded-md text-xs font-medium border transition"
+              >
+                <span data-filter-dot="RUMOR_THEME" class="w-2 h-2 rounded-full shrink-0"></span>
+                <span>루머/테마</span>
+                <span data-filter-count="RUMOR_THEME" class="text-[11px] text-muted tabular-nums">0</span>
               </button>
             </div>
-            <span id="chart-marker-hint">분석 완료 후 차트 마커를 클릭하면 하단 해당 이벤트 상세 카드로 이동합니다.</span>
-          </div>
-          <div class="relative rounded-xl border border-slate-800 bg-slate-950 overflow-hidden">
-            <div id="chart-container" class="w-full h-[420px]"></div>
-            <div id="chart-fallback-notice" class="hidden absolute inset-0 flex items-center justify-center p-6 text-sm text-amber-300 bg-slate-950/90 text-center"></div>
-          </div>
-        </div>
-      </section>
 
-      <!-- STAGE 2 ANALYSIS PANEL -->
-      <section id="stage2-panel" class="space-y-6">
-        <!-- STATE 3: ANALYZING_SSE -->
-        <div id="analysis-state-loading" class="hidden rounded-2xl border border-sky-500/30 bg-slate-900/80 p-5 sm:p-6 space-y-4" aria-live="polite">
-          <div class="flex items-center justify-between gap-3 flex-wrap">
-            <div class="flex items-center gap-3">
-              <div class="w-5 h-5 rounded-full border-2 border-sky-400 border-t-transparent animate-spin shrink-0"></div>
-              <div>
-                <h3 class="text-base font-bold text-white">2단계 멀티 에이전트 팩트체크 진행 중</h3>
-                <p id="sse-live-message" class="text-sm text-sky-300 mt-0.5">실시간 분석 스트림에 연결 중...</p>
+            <!-- TradingView Lightweight Charts Canvas -->
+            <div class="relative rounded-lg border hairline-divider overflow-hidden" style="background-color: var(--bg-surface);">
+              <div id="chart-container" class="w-full h-[360px] sm:h-[380px]"></div>
+              <div
+                id="chart-fallback-notice"
+                class="hidden absolute inset-0 flex items-center justify-center p-6 text-sm text-amber-700 dark:text-amber-300 text-center"
+                style="background-color: var(--bg-surface);"
+              ></div>
+            </div>
+          </section>
+
+          <!-- Quant Snapshot Bar (Strictly 3 cols x 2 rows) -->
+          <section aria-label="핵심 정량 지표">
+            <div id="quant-snapshot-grid" class="grid grid-cols-3 gap-2">
+              <div class="surface-card rounded-lg p-2.5 sm:p-3 min-w-0">
+                <div class="text-[11px] text-muted truncate">당일 등락률</div>
+                <div id="metric-price-change" class="mt-1 text-xs sm:text-sm font-semibold tabular-nums text-primary truncate">-</div>
+              </div>
+              <div class="surface-card rounded-lg p-2.5 sm:p-3 min-w-0">
+                <div class="text-[11px] text-muted truncate">거래량 배수 (20일)</div>
+                <div id="metric-volume-ratio" class="mt-1 text-xs sm:text-sm font-semibold tabular-nums text-primary truncate">-</div>
+              </div>
+              <div class="surface-card rounded-lg p-2.5 sm:p-3 min-w-0">
+                <div class="text-[11px] text-muted truncate">시가총액</div>
+                <div id="metric-market-cap" class="mt-1 text-xs sm:text-sm font-semibold tabular-nums text-primary truncate">-</div>
+              </div>
+              <div class="surface-card rounded-lg p-2.5 sm:p-3 min-w-0">
+                <div class="text-[11px] text-muted truncate">현금성 자산</div>
+                <div id="metric-cash" class="mt-1 text-xs sm:text-sm font-semibold tabular-nums text-primary truncate">-</div>
+              </div>
+              <div class="surface-card rounded-lg p-2.5 sm:p-3 min-w-0">
+                <div class="text-[11px] text-muted truncate">총부채</div>
+                <div id="metric-debt" class="mt-1 text-xs sm:text-sm font-semibold tabular-nums text-primary truncate">-</div>
+              </div>
+              <div class="surface-card rounded-lg p-2.5 sm:p-3 min-w-0">
+                <div class="text-[11px] text-muted truncate">최근 분기 순이익</div>
+                <div id="metric-net-income" class="mt-1 text-xs sm:text-sm font-semibold tabular-nums text-primary truncate">-</div>
               </div>
             </div>
-            <span id="sse-step-tag" class="text-xs font-mono px-2.5 py-1 rounded bg-sky-500/15 border border-sky-500/30 text-sky-300">CONNECTING</span>
-          </div>
+          </section>
 
-          <ol id="sse-steps-list" class="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-3 gap-2.5 text-xs"></ol>
+          <!-- Executive Summary Card (below Quant Bar on Desktop Left Pane & Mobile) -->
+          <section id="summary-card" class="surface-card rounded-[10px] p-4 space-y-2.5">
+            <div class="flex items-center justify-between gap-2">
+              <h3 class="text-sm font-semibold text-primary">팩트체크 핵심 요약</h3>
+              <span id="summary-status-note" class="text-[11px] text-muted">분석 대기</span>
+            </div>
+            <ul id="summary-lines-list" class="space-y-1.5 text-xs sm:text-sm text-secondary list-disc pl-4 leading-relaxed"></ul>
+          </section>
         </div>
 
-        <!-- STATE 7-B: STAGE 2 SSE ERROR (Stage 1 Chart remains visible above!) -->
-        <div id="analysis-state-error" class="hidden rounded-2xl border border-amber-500/40 bg-amber-950/20 p-5 sm:p-6 space-y-3" role="alert">
-          <div class="flex items-start justify-between gap-4 flex-wrap">
-            <div class="space-y-1.5">
+        <!-- RIGHT PANE: Stage 2 SSE Progress / Error / Evidence Cards -->
+        <aside id="right-evidence-pane" class="min-w-0 lg:max-h-[calc(100vh-10rem)] lg:overflow-y-auto lg:pr-1 space-y-4">
+          <!-- STATE 3: ANALYZING_SSE -->
+          <section id="analysis-state-loading" class="hidden surface-card rounded-[10px] p-4 sm:p-5 space-y-4" aria-live="polite">
+            <div class="flex items-center justify-between gap-3 flex-wrap">
+              <div class="flex items-center gap-2.5">
+                <div class="w-4 h-4 rounded-full border-2 border-emerald-600 dark:border-emerald-400 border-t-transparent animate-spin shrink-0"></div>
+                <div>
+                  <h3 class="text-sm font-semibold text-primary">2단계 멀티 에이전트 팩트체크 진행 중</h3>
+                  <p id="sse-live-message" class="text-xs text-muted mt-0.5">실시간 분석 스트림에 연결 중...</p>
+                </div>
+              </div>
+              <span id="sse-step-tag" class="text-[11px] font-mono px-2 py-0.5 rounded-md surface-subtle text-secondary">CONNECTING</span>
+            </div>
+
+            <ol id="sse-steps-list" class="space-y-1.5 text-xs"></ol>
+          </section>
+
+          <!-- STATE 7-B: STAGE 2 SSE ERROR (Stage 1 Left Pane remains intact!) -->
+          <section id="analysis-state-error" class="hidden surface-card rounded-[10px] p-5 space-y-3 border-amber-500/40" role="alert">
+            <div class="flex items-start justify-between gap-3 flex-wrap">
+              <div class="space-y-1.5">
+                <div class="flex items-center gap-2 flex-wrap">
+                  <span id="stage2-error-code" class="px-2 py-0.5 rounded-md bg-amber-500/10 border border-amber-500/30 text-[11px] font-bold text-amber-800 dark:text-amber-300 tabular-nums">
+                    STREAM_ERROR
+                  </span>
+                  <span class="text-xs text-muted">1단계 주가 차트 및 정량 지표는 유지됩니다</span>
+                </div>
+                <h3 class="text-sm font-bold text-primary">2단계 AI 팩트체크 감사 중 오류가 발생했습니다</h3>
+                <p id="stage2-error-message" class="text-xs sm:text-sm text-secondary"></p>
+              </div>
+              <button
+                id="stage2-retry-btn"
+                type="button"
+                class="btn-primary px-3.5 py-2 rounded-lg text-xs font-semibold transition whitespace-nowrap"
+              >
+                AI 분석만 다시 시도
+              </button>
+            </div>
+          </section>
+
+          <!-- STATE 4 (COMPLETED) & STATE 5 (EMPTY_EVIDENCE) REPORT AREA -->
+          <div id="analysis-state-result" class="hidden space-y-4">
+            <!-- STATE 5: Explicit Empty Evidence / Speculative Flow Banner -->
+            <section id="empty-evidence-banner" class="hidden surface-card rounded-[10px] p-4 space-y-1.5 border-amber-500/40" role="status">
               <div class="flex items-center gap-2">
-                <span id="stage2-error-code" class="px-2 py-0.5 rounded bg-amber-500/20 border border-amber-500/40 text-xs font-bold text-amber-300">STREAM_ERROR</span>
-                <span class="text-xs text-slate-400">1단계 주가 차트 및 정량 지표는 유지됩니다</span>
+                <span class="px-2 py-0.5 rounded-md bg-amber-500/10 border border-amber-500/30 text-[11px] font-bold text-amber-800 dark:text-amber-300">
+                  공식 재료 미확인
+                </span>
               </div>
-              <h3 class="text-base font-bold text-white">2단계 AI 팩트체크 감사 중 오류가 발생했습니다</h3>
-              <p id="stage2-error-message" class="text-sm text-amber-200"></p>
-            </div>
-            <button
-              id="stage2-retry-btn"
-              type="button"
-              class="px-4 py-2 rounded-lg bg-sky-600 hover:bg-sky-500 text-white text-sm font-semibold transition whitespace-nowrap"
-            >
-              AI 분석만 다시 시도
-            </button>
-          </div>
-        </div>
+              <h3 id="empty-evidence-title" class="text-sm font-bold text-primary"></h3>
+              <p id="empty-evidence-desc" class="text-xs text-muted leading-relaxed"></p>
+            </section>
 
-        <!-- STATE 4 (COMPLETED) & STATE 5 (EMPTY_EVIDENCE) REPORT AREA -->
-        <div id="analysis-state-result" class="hidden space-y-6">
-          <!-- STATE 5: Explicit Empty Evidence / Speculative Flow Banner -->
-          <div id="empty-evidence-banner" class="hidden rounded-2xl border border-yellow-500/40 bg-yellow-950/25 p-5 space-y-2" role="status">
-            <div class="flex items-center gap-2">
-              <span class="px-2.5 py-0.5 rounded bg-yellow-500/20 border border-yellow-500/40 text-xs font-bold text-yellow-300">빈 근거 / 공식 재료 미확인</span>
+            <!-- Right-Pane Category View Tabs -->
+            <div class="surface-card rounded-lg p-1.5 flex flex-wrap items-center gap-1" role="tablist" aria-label="재료 보기 탭">
+              <button type="button" role="tab" data-evidence-tab="ALL" aria-selected="true" class="evidence-tab-btn px-2.5 py-1.5 rounded-md text-xs font-medium transition">
+                전체
+              </button>
+              <button type="button" role="tab" data-evidence-tab="EVENTS" aria-selected="false" class="evidence-tab-btn px-2.5 py-1.5 rounded-md text-xs font-medium transition">
+                차트 마커 <span id="tab-count-events" class="text-[11px] opacity-75 tabular-nums">0</span>
+              </button>
+              <button type="button" role="tab" data-evidence-tab="CATALYSTS" aria-selected="false" class="evidence-tab-btn px-2.5 py-1.5 rounded-md text-xs font-medium transition">
+                호재 상세 <span id="tab-count-catalysts" class="text-[11px] opacity-75 tabular-nums">0</span>
+              </button>
+              <button type="button" role="tab" data-evidence-tab="RISKS" aria-selected="false" class="evidence-tab-btn px-2.5 py-1.5 rounded-md text-xs font-medium transition">
+                악재·리스크 <span id="tab-count-risks" class="text-[11px] opacity-75 tabular-nums">0</span>
+              </button>
+              <button type="button" role="tab" data-evidence-tab="UNMAPPED" aria-selected="false" class="evidence-tab-btn px-2.5 py-1.5 rounded-md text-xs font-medium transition">
+                차트 외 근거 <span id="tab-count-unmapped" class="text-[11px] opacity-75 tabular-nums">0</span>
+              </button>
             </div>
-            <h3 id="empty-evidence-title" class="text-base font-bold text-yellow-100"></h3>
-            <p id="empty-evidence-desc" class="text-xs text-yellow-200/80 leading-relaxed"></p>
-          </div>
 
-          <!-- Executive Summary -->
-          <div class="rounded-2xl border border-slate-800 bg-slate-900/70 p-5 sm:p-6 space-y-3">
-            <div class="flex flex-wrap items-center justify-between gap-2">
-              <h3 class="text-base font-bold text-white">팩트체크 핵심 요약</h3>
-              <span id="summary-meta-text" class="text-xs text-slate-400"></span>
-            </div>
-            <ul id="summary-lines-list" class="space-y-2 text-sm text-slate-200 list-disc pl-5"></ul>
-          </div>
-
-          <!-- Chart-Mapped Event Cards (1:1 matched by event_id with chart markers) -->
-          <div class="rounded-2xl border border-slate-800 bg-slate-900/70 p-5 sm:p-6 space-y-4">
-            <div class="flex flex-wrap items-center justify-between gap-2">
-              <div>
-                <h3 class="text-base font-bold text-white">차트 마커 연동 이벤트 상세</h3>
-                <p class="text-xs text-slate-400 mt-0.5">차트 위 마커 또는 해당 거래일 캔들을 클릭하면 아래 카드가 하이라이트됩니다.</p>
+            <!-- 1:1 Chart-Mapped Event Cards -->
+            <section id="section-chart-events" class="surface-card rounded-[10px] p-4 space-y-3">
+              <div class="flex items-center justify-between gap-2">
+                <div>
+                  <h3 class="text-sm font-semibold text-primary">차트 마커 연동 이벤트</h3>
+                  <p class="text-[11px] text-muted">마커 또는 해당 거래일을 클릭하면 1:1 매칭 카드가 강조됩니다.</p>
+                </div>
+                <span id="chart-events-count" class="text-xs px-2 py-0.5 rounded-md surface-subtle text-secondary tabular-nums">0건</span>
               </div>
-              <span id="chart-events-count" class="text-xs px-2.5 py-1 rounded-full bg-slate-800 text-slate-300 tabular-nums">0건</span>
-            </div>
-            <div id="chart-events-list" class="grid grid-cols-1 md:grid-cols-2 gap-3.5"></div>
-          </div>
+              <div id="chart-events-list" class="space-y-2.5"></div>
+            </section>
 
-          <!-- Catalysts & Risks Detailed Breakdown -->
-          <div class="grid grid-cols-1 lg:grid-cols-2 gap-6">
-            <div class="rounded-2xl border border-slate-800 bg-slate-900/70 p-5 sm:p-6 space-y-4">
-              <div class="flex items-center justify-between">
-                <h3 class="text-base font-bold text-emerald-300">검증된 상승 재료 (Catalysts)</h3>
-                <span id="catalysts-count" class="text-xs px-2 py-0.5 rounded-full bg-slate-800 text-slate-300 tabular-nums">0건</span>
+            <!-- Detailed Catalysts -->
+            <section id="section-catalysts" class="surface-card rounded-[10px] p-4 space-y-3">
+              <div class="flex items-center justify-between gap-2">
+                <h3 class="text-sm font-semibold text-primary">검증된 상승 재료 (Catalysts)</h3>
+                <span id="catalysts-count" class="text-xs px-2 py-0.5 rounded-md surface-subtle text-secondary tabular-nums">0건</span>
               </div>
-              <div id="catalysts-list" class="space-y-3"></div>
-            </div>
+              <div id="catalysts-list" class="space-y-2.5"></div>
+            </section>
 
-            <div class="rounded-2xl border border-slate-800 bg-slate-900/70 p-5 sm:p-6 space-y-4">
-              <div class="flex items-center justify-between">
-                <h3 class="text-base font-bold text-rose-300">재무·오버행 리스크 감사 (Risks)</h3>
-                <span id="risks-count" class="text-xs px-2 py-0.5 rounded-full bg-slate-800 text-slate-300 tabular-nums">0건</span>
+            <!-- Detailed Risks -->
+            <section id="section-risks" class="surface-card rounded-[10px] p-4 space-y-3">
+              <div class="flex items-center justify-between gap-2">
+                <h3 class="text-sm font-semibold text-primary">재무·오버행 리스크 감사 (Risks)</h3>
+                <span id="risks-count" class="text-xs px-2 py-0.5 rounded-md surface-subtle text-secondary tabular-nums">0건</span>
               </div>
-              <div id="risks-list" class="space-y-3"></div>
-            </div>
-          </div>
+              <div id="risks-list" class="space-y-2.5"></div>
+            </section>
 
-          <!-- Unmapped Evidences Separate Section -->
-          <div id="unmapped-section" class="rounded-2xl border border-slate-800 bg-slate-900/70 p-5 sm:p-6 space-y-4">
-            <div class="flex flex-wrap items-center justify-between gap-2">
-              <div>
-                <h3 class="text-base font-bold text-slate-100">차트 미매핑 근거 자료 (Unmapped Evidences)</h3>
-                <p class="text-xs text-slate-400 mt-0.5">
-                  차트 시작일 이전 과거 이벤트(OUT_OF_CHART_RANGE), 발생일 미확인(UNDATED), 직후 거래일 미도래 비거래일 이벤트(FUTURE_NON_TRADING_DAY)를 별도 분리합니다.
-                </p>
+            <!-- Unmapped Evidences Separate Section -->
+            <section id="section-unmapped" class="surface-card rounded-[10px] p-4 space-y-3">
+              <div class="flex items-start justify-between gap-2">
+                <div>
+                  <h3 class="text-sm font-semibold text-primary">차트 미매핑 근거 자료 (Unmapped Evidences)</h3>
+                  <p class="text-[11px] text-muted mt-0.5">
+                    차트 시작일 이전 과거 이벤트(OUT_OF_CHART_RANGE), 발생일 미확인(UNDATED), 직후 거래일 미도래(FUTURE_NON_TRADING_DAY)를 별도 분리합니다.
+                  </p>
+                </div>
+                <span id="unmapped-count" class="text-xs px-2 py-0.5 rounded-md surface-subtle text-secondary tabular-nums shrink-0">0건</span>
               </div>
-              <span id="unmapped-count" class="text-xs px-2.5 py-1 rounded-full bg-slate-800 text-slate-300 tabular-nums">0건</span>
-            </div>
-            <div id="unmapped-list" class="space-y-3"></div>
+              <div id="unmapped-list" class="space-y-2.5"></div>
+            </section>
           </div>
-        </div>
-      </section>
+        </aside>
+      </div>
     </div>
   </main>
 
   <!-- Fixed Investment Disclaimer Footer -->
-  <footer class="fixed bottom-0 inset-x-0 z-40 border-t border-slate-800 bg-slate-950/95 backdrop-blur px-4 py-3">
-    <div class="max-w-7xl mx-auto flex flex-col sm:flex-row sm:items-center sm:justify-between gap-1 text-xs text-slate-400">
-      <p class="font-medium text-slate-300">
+  <footer class="fixed bottom-0 inset-x-0 z-40 border-t hairline-divider px-4 py-2.5" style="background-color: var(--bg-surface);">
+    <div class="max-w-[1440px] mx-auto flex flex-col sm:flex-row sm:items-center sm:justify-between gap-1 text-[11px] text-muted">
+      <p class="text-secondary leading-snug">
         [투자 책임 면책] 본 서비스(Vettix)는 공개 뉴스·공시 및 정량 데이터의 재료 사실 확인과 리스크 등급 정보만을 제공하며,
         특정 종목의 매수·매도 권유나 목표주가를 제시하는 투자 자문이 아닙니다. 모든 최종 투자 판단과 손익 책임은 투자자 본인에게 있습니다.
       </p>
-      <span class="text-[11px] text-slate-500 whitespace-nowrap">NYSE / NASDAQ Daily OHLCV (ET)</span>
+      <span class="whitespace-nowrap tabular-nums">NYSE / NASDAQ Daily OHLCV (ET)</span>
     </div>
   </footer>
 
@@ -437,96 +745,145 @@
       "use strict";
 
       // =========================================================================
-      // Constants & Mappings
+      // Constants, Theme Palette & Event Mappings
       // =========================================================================
+      const THEME_STORAGE_KEY = "vettix_theme";
       const MISSING_LABEL = "데이터 확인 불가";
       const DEFAULT_NON_TRADING_NOTE = "주말/비거래일 발생 → 직후 거래일 표기";
       const NO_OFFICIAL_VERDICT = "확인된 공식 재료 없음 (투기적 수급 가능성)";
+      const ISO_DATE_RE = /^\d{4}-\d{2}-\d{2}$/;
 
       const PIPELINE_STEPS = [
         { id: "quant_gatekeeper", label: "1. 정량·도메인 검증" },
-        { id: "catalyst_search", label: "2. 재료 웹 검색 (Pass 1)" },
-        { id: "catalyst_structure", label: "3. 재료 분류 (Flash)" },
-        { id: "auditor_search", label: "4. 오버행·악재 검색" },
-        { id: "auditor_review", label: "5. 리스크 감사 & URL 검증 (Pro)" },
-        { id: "reinvestigation", label: "6. 조건부 추가 재조사 (최대 1회)" },
-        { id: "finalize", label: "7. ET 날짜 보정 & 최종 집계" },
+        { id: "catalyst_search", label: "2. 재료 & 악재 웹 검색 (Pass 1 병렬)" },
+        { id: "auditor_review", label: "3. 재료 분류(Flash) & 리스크 감사(Pro)" },
+        { id: "reinvestigation", label: "4. 조건부 추가 재조사 (최대 1회)" },
+        { id: "finalize", label: "5. ET 날짜 보정 & 최종 집계" },
       ];
 
-      const EVENT_TYPE_STYLE = {
+      const STEP_ALIASES = {
+        auditor_search: "catalyst_search",
+        catalyst_structure: "auditor_review",
+      };
+
+      // Muted candles + high-contrast calm markers per Light/Dark theme
+      const THEME_PALETTE = {
+        light: {
+          chartBg: "#FFFFFF",
+          chartText: "#6B7280",
+          chartGrid: "#F1F5F9",
+          chartBorder: "#E5E7EB",
+          crosshair: "#9CA3AF",
+          upColor: "#3B9B7E",
+          upWick: "#2D8268",
+          downColor: "#D46A6A",
+          downWick: "#B95050",
+          volUp: "rgba(59, 155, 126, 0.22)",
+          volDown: "rgba(212, 106, 106, 0.22)",
+          markers: {
+            OFFICIAL: "#047857",
+            OFFICIAL_RISK: "#BE123C",
+            ANALYST_MEDIA: "#1D4ED8",
+            RUMOR_THEME: "#B45309",
+          },
+        },
+        dark: {
+          chartBg: "#131820",
+          chartText: "#8B949E",
+          chartGrid: "#1B222D",
+          chartBorder: "#232A36",
+          crosshair: "#4B5563",
+          upColor: "#2B7A69",
+          upWick: "#369681",
+          downColor: "#A84A54",
+          downWick: "#C25964",
+          volUp: "rgba(43, 122, 105, 0.28)",
+          volDown: "rgba(168, 74, 84, 0.28)",
+          markers: {
+            OFFICIAL: "#34D399",
+            OFFICIAL_RISK: "#FB7185",
+            ANALYST_MEDIA: "#60A5FA",
+            RUMOR_THEME: "#FBBF24",
+          },
+        },
+      };
+
+      // Chart markers use concise labels ('호재', '악재', '애널', '루머');
+      // Right-pane cards preserve full source-tier badges ('공식 확인', '애널리스트/미디어', '루머/테마', '악재/오버행').
+      const EVENT_TYPE_META = {
         OFFICIAL: {
-          color: "#10b981",
+          filterKey: "OFFICIAL",
           markerPosition: "belowBar",
           markerShape: "arrowUp",
-          shortTag: "공식",
-          label: "공식 호재",
-          badgeClass: "bg-emerald-500/15 border-emerald-500/40 text-emerald-300",
+          chartShortTag: "호재",
+          cardTierLabel: "공식 확인",
+          badgeClass: "badge-official",
         },
         ANALYST_MEDIA: {
-          color: "#3b82f6",
-          markerPosition: "belowBar",
-          markerShape: "arrowUp",
-          shortTag: "언론",
-          label: "애널리스트·언론",
-          badgeClass: "bg-blue-500/15 border-blue-500/40 text-blue-300",
-        },
-        RUMOR_THEME: {
-          color: "#eab308",
+          filterKey: "ANALYST_MEDIA",
           markerPosition: "belowBar",
           markerShape: "circle",
-          shortTag: "루머",
-          label: "루머·테마",
-          badgeClass: "bg-yellow-500/15 border-yellow-500/40 text-yellow-300",
+          chartShortTag: "애널",
+          cardTierLabel: "애널리스트/미디어",
+          badgeClass: "badge-analyst",
+        },
+        RUMOR_THEME: {
+          filterKey: "RUMOR_THEME",
+          markerPosition: "belowBar",
+          markerShape: "circle",
+          chartShortTag: "루머",
+          cardTierLabel: "루머/테마",
+          badgeClass: "badge-rumor",
         },
         OFFICIAL_RISK: {
-          color: "#ef4444",
+          filterKey: "OFFICIAL_RISK",
           markerPosition: "aboveBar",
           markerShape: "arrowDown",
-          shortTag: "리스크",
-          label: "오버행·악재",
-          badgeClass: "bg-red-500/15 border-red-500/40 text-red-300",
+          chartShortTag: "악재",
+          cardTierLabel: "악재/오버행",
+          badgeClass: "badge-risk",
         },
         OVERHANG_RISK: {
-          color: "#ef4444",
+          filterKey: "OFFICIAL_RISK",
           markerPosition: "aboveBar",
           markerShape: "arrowDown",
-          shortTag: "오버행",
-          label: "오버행·악재",
-          badgeClass: "bg-red-500/15 border-red-500/40 text-red-300",
+          chartShortTag: "악재",
+          cardTierLabel: "악재/오버행",
+          badgeClass: "badge-risk",
         },
       };
 
       const RISK_LEVEL_STYLE = {
         LOW: {
           label: "리스크 등급: LOW (낮음)",
-          badgeClass: "bg-emerald-500/15 border-emerald-500/40 text-emerald-300",
+          badgeClass: "badge-official",
         },
         MODERATE: {
           label: "리스크 등급: MODERATE (보통)",
-          badgeClass: "bg-sky-500/15 border-sky-500/40 text-sky-300",
+          badgeClass: "badge-analyst",
         },
         HIGH_RISK: {
           label: "리스크 등급: HIGH_RISK (높음)",
-          badgeClass: "bg-rose-500/20 border-rose-500/50 text-rose-300",
+          badgeClass: "badge-risk",
         },
         SPECULATIVE: {
           label: "리스크 등급: SPECULATIVE (투기적 수급 주의)",
-          badgeClass: "bg-amber-500/20 border-amber-500/50 text-amber-300",
+          badgeClass: "badge-rumor",
         },
       };
 
       const UNMAPPED_REASON_META = {
         OUT_OF_CHART_RANGE: {
-          label: "OUT_OF_CHART_RANGE · 차트 시작일 이전 과거 이벤트",
-          badgeClass: "bg-slate-700/70 border-slate-600 text-slate-200",
+          label: "OUT_OF_CHART_RANGE · 차트 시작일 이전",
+          badgeClass: "badge-neutral",
         },
         UNDATED: {
           label: "UNDATED · 발생일 미확인",
-          badgeClass: "bg-amber-500/15 border-amber-500/40 text-amber-300",
+          badgeClass: "badge-rumor",
         },
         FUTURE_NON_TRADING_DAY: {
-          label: "FUTURE_NON_TRADING_DAY · 직후 거래일 미도래 비거래일",
-          badgeClass: "bg-sky-500/15 border-sky-500/40 text-sky-300",
+          label: "FUTURE_NON_TRADING_DAY · 직후 거래일 미도래",
+          badgeClass: "badge-analyst",
         },
       };
 
@@ -534,6 +891,7 @@
       // Runtime State
       // =========================================================================
       const state = {
+        theme: document.documentElement.classList.contains("dark") ? "dark" : "light",
         pageState: "INITIAL", // INITIAL | CHART_LOADING | ACTIVE | INVALID_TICKER | STAGE1_ERROR
         analysisState: "IDLE", // IDLE | ANALYZING_SSE | COMPLETED | EMPTY_EVIDENCE | STAGE2_ERROR
         requestSeq: 0,
@@ -544,7 +902,16 @@
         candlestickSeries: null,
         volumeSeries: null,
         chartResizeObserver: null,
+        normalizedBars: [],
         candleCount: 0,
+        rawChartEvents: [],
+        markerFilters: {
+          OFFICIAL: true,
+          OFFICIAL_RISK: true,
+          ANALYST_MEDIA: true,
+          RUMOR_THEME: true,
+        },
+        activeEvidenceTab: "ALL", // ALL | EVENTS | CATALYSTS | RISKS | UNMAPPED
         eventsById: new Map(),
         eventsBySnappedDate: new Map(),
         highlightTimer: null,
@@ -556,10 +923,17 @@
       // DOM Elements
       // =========================================================================
       const el = {
-        searchForm: document.getElementById("search-form"),
-        tickerInput: document.getElementById("ticker-input"),
-        searchSubmitBtn: document.getElementById("search-submit-btn"),
+        brandHomeBtn: document.getElementById("brand-home-btn"),
+        headerSearchForm: document.getElementById("header-search-form"),
+        headerTickerInput: document.getElementById("header-ticker-input"),
+        homeSearchForm: document.getElementById("home-search-form"),
+        homeTickerInput: document.getElementById("home-ticker-input"),
         inputValidationBanner: document.getElementById("input-validation-banner"),
+
+        themeToggleBtn: document.getElementById("theme-toggle-btn"),
+        themeIconSun: document.getElementById("theme-icon-sun"),
+        themeIconMoon: document.getElementById("theme-icon-moon"),
+        themeToggleLabel: document.getElementById("theme-toggle-label"),
 
         stateInitial: document.getElementById("state-initial"),
         stateChartLoading: document.getElementById("state-chart-loading"),
@@ -576,6 +950,7 @@
         activePeakDateBadge: document.getElementById("active-peak-date-badge"),
         activeRiskBadge: document.getElementById("active-risk-badge"),
         activeReinvestBadge: document.getElementById("active-reinvest-badge"),
+        summaryMetaText: document.getElementById("summary-meta-text"),
 
         metricPriceChange: document.getElementById("metric-price-change"),
         metricVolumeRatio: document.getElementById("metric-volume-ratio"),
@@ -588,6 +963,9 @@
         chartFallbackNotice: document.getElementById("chart-fallback-notice"),
         chartMarkerHint: document.getElementById("chart-marker-hint"),
         chartReset60dBtn: document.getElementById("chart-reset-60d-btn"),
+
+        summaryStatusNote: document.getElementById("summary-status-note"),
+        summaryLinesList: document.getElementById("summary-lines-list"),
 
         analysisStateLoading: document.getElementById("analysis-state-loading"),
         sseLiveMessage: document.getElementById("sse-live-message"),
@@ -603,8 +981,17 @@
         emptyEvidenceBanner: document.getElementById("empty-evidence-banner"),
         emptyEvidenceTitle: document.getElementById("empty-evidence-title"),
         emptyEvidenceDesc: document.getElementById("empty-evidence-desc"),
-        summaryMetaText: document.getElementById("summary-meta-text"),
-        summaryLinesList: document.getElementById("summary-lines-list"),
+
+        sectionChartEvents: document.getElementById("section-chart-events"),
+        sectionCatalysts: document.getElementById("section-catalysts"),
+        sectionRisks: document.getElementById("section-risks"),
+        sectionUnmapped: document.getElementById("section-unmapped"),
+
+        tabCountEvents: document.getElementById("tab-count-events"),
+        tabCountCatalysts: document.getElementById("tab-count-catalysts"),
+        tabCountRisks: document.getElementById("tab-count-risks"),
+        tabCountUnmapped: document.getElementById("tab-count-unmapped"),
+
         chartEventsCount: document.getElementById("chart-events-count"),
         chartEventsList: document.getElementById("chart-events-list"),
         catalystsCount: document.getElementById("catalysts-count"),
@@ -618,10 +1005,158 @@
         metricsStatusBadge: document.getElementById("metrics-status-badge"),
         metricsContent: document.getElementById("metrics-content"),
         metricsToggleBtn: document.getElementById("metrics-toggle-btn"),
-        metricsToggleBtnDesktop: document.getElementById("metrics-toggle-btn-desktop"),
         metricsRefreshBtn: document.getElementById("metrics-refresh-btn"),
         metricsCloseBtn: document.getElementById("metrics-close-btn"),
       };
+
+      // =========================================================================
+      // Theme Management & Chart Theme Synchronization
+      // =========================================================================
+      function getPalette() {
+        return THEME_PALETTE[state.theme] || THEME_PALETTE.light;
+      }
+
+      function updateThemeToggleUI() {
+        const isDark = state.theme === "dark";
+        el.themeIconSun.classList.toggle("hidden", !isDark);
+        el.themeIconMoon.classList.toggle("hidden", isDark);
+        el.themeToggleLabel.textContent = isDark ? "라이트" : "다크";
+        el.themeToggleBtn.setAttribute(
+          "aria-label",
+          isDark ? "라이트 모드로 전환" : "다크 모드로 전환"
+        );
+      }
+
+      function syncMarkerFilterUI() {
+        const palette = getPalette();
+        const counts = {
+          OFFICIAL: 0,
+          OFFICIAL_RISK: 0,
+          ANALYST_MEDIA: 0,
+          RUMOR_THEME: 0,
+        };
+        for (const ev of state.rawChartEvents) {
+          if (!ev || typeof ev.snapped_date !== "string" || !ev.snapped_date.trim()) {
+            continue;
+          }
+          const key = getEventMeta(ev.event_type).filterKey;
+          if (Object.prototype.hasOwnProperty.call(counts, key)) {
+            counts[key] += 1;
+          }
+        }
+
+        document.querySelectorAll(".marker-filter-btn").forEach((btn) => {
+          const key = btn.getAttribute("data-marker-filter");
+          if (!key) return;
+          const isActive = Boolean(state.markerFilters[key]);
+          btn.setAttribute("aria-pressed", isActive ? "true" : "false");
+
+          if (isActive) {
+            btn.classList.remove("opacity-50");
+            btn.style.backgroundColor = "var(--bg-subtle)";
+            btn.style.borderColor = "var(--border-strong)";
+            btn.style.color = "var(--text-primary)";
+          } else {
+            btn.classList.add("opacity-50");
+            btn.style.backgroundColor = "transparent";
+            btn.style.borderColor = "var(--border-hairline)";
+            btn.style.color = "var(--text-muted)";
+          }
+
+          const dot = btn.querySelector("[data-filter-dot]");
+          if (dot && palette.markers[key]) {
+            dot.style.backgroundColor = palette.markers[key];
+          }
+          const countEl = btn.querySelector("[data-filter-count]");
+          if (countEl) {
+            countEl.textContent = String(counts[key] || 0);
+          }
+        });
+      }
+
+      function getSolidBackground(color) {
+        const solidType =
+          window.LightweightCharts &&
+          window.LightweightCharts.ColorType &&
+          window.LightweightCharts.ColorType.Solid
+            ? window.LightweightCharts.ColorType.Solid
+            : "solid";
+        return { type: solidType, color: color };
+      }
+
+      function syncChartTheme() {
+        syncMarkerFilterUI();
+        if (!state.chart || !state.candlestickSeries || !state.volumeSeries) {
+          return;
+        }
+        const palette = getPalette();
+
+        state.chart.applyOptions({
+          layout: {
+            background: getSolidBackground(palette.chartBg),
+            textColor: palette.chartText,
+          },
+          grid: {
+            vertLines: { color: palette.chartGrid },
+            horzLines: { color: palette.chartGrid },
+          },
+          crosshair: {
+            vertLine: { color: palette.crosshair, labelBackgroundColor: palette.chartText },
+            horzLine: { color: palette.crosshair, labelBackgroundColor: palette.chartText },
+          },
+          rightPriceScale: {
+            borderColor: palette.chartBorder,
+          },
+          timeScale: {
+            borderColor: palette.chartBorder,
+          },
+        });
+
+        state.candlestickSeries.applyOptions({
+          upColor: palette.upColor,
+          downColor: palette.downColor,
+          borderUpColor: palette.upWick,
+          borderDownColor: palette.downWick,
+          wickUpColor: palette.upWick,
+          wickDownColor: palette.downWick,
+        });
+
+        const volumeData = [];
+        for (const bar of state.normalizedBars) {
+          if (isValidNumber(bar.volume)) {
+            volumeData.push({
+              time: bar.time,
+              value: bar.volume,
+              color: bar.close >= bar.open ? palette.volUp : palette.volDown,
+            });
+          }
+        }
+        state.volumeSeries.setData(volumeData);
+
+        if (state.rawChartEvents.length > 0) {
+          applyChartMarkers();
+        }
+      }
+
+      function applyTheme(nextTheme, persist) {
+        const theme = nextTheme === "dark" ? "dark" : "light";
+        state.theme = theme;
+        document.documentElement.classList.toggle("dark", theme === "dark");
+        document.documentElement.dataset.theme = theme;
+        if (persist) {
+          try {
+            localStorage.setItem(THEME_STORAGE_KEY, theme);
+          } catch (_err) {
+            // ignore storage errors
+          }
+        }
+        updateThemeToggleUI();
+        syncChartTheme();
+      }
+
+      function initTheme() {
+        applyTheme(state.theme, false);
+      }
 
       // =========================================================================
       // Safe Formatting, Null Defense & Security Utilities (textContent only)
@@ -701,7 +1236,7 @@
         if (!safeHref) {
           return createElementWithText(
             "span",
-            "text-xs text-slate-500",
+            "text-xs text-muted",
             "유효하지 않은 외부 URL 형식"
           );
         }
@@ -710,13 +1245,19 @@
         anchor.target = "_blank";
         anchor.rel = "noopener noreferrer";
         anchor.className =
-          "inline-flex items-center gap-1 text-xs text-sky-400 hover:text-sky-300 underline underline-offset-2 break-all";
+          "inline-flex items-center gap-1 text-xs font-medium text-blue-700 dark:text-blue-400 hover:underline underline-offset-2 break-all";
         anchor.textContent = displayText || safeHref;
         return anchor;
       }
 
-      function getEventStyle(eventType) {
-        return EVENT_TYPE_STYLE[eventType] || EVENT_TYPE_STYLE.ANALYST_MEDIA;
+      function getEventMeta(eventType) {
+        return EVENT_TYPE_META[eventType] || EVENT_TYPE_META.ANALYST_MEDIA;
+      }
+
+      function getMarkerColor(eventType) {
+        const meta = getEventMeta(eventType);
+        const palette = getPalette();
+        return palette.markers[meta.filterKey] || palette.markers.ANALYST_MEDIA;
       }
 
       function normalizeChartTimeToIso(timeValue) {
@@ -743,7 +1284,7 @@
       }
 
       // =========================================================================
-      // Lifecycle & Cancellation (Prevent Duplicate Requests / Stale SSE)
+      // Lifecycle, Navigation & Cancellation (Defend Home & Race Conditions)
       // =========================================================================
       function closeActiveEventSource() {
         if (state.activeEventSource) {
@@ -770,12 +1311,39 @@
         return state.requestSeq;
       }
 
+      function navigateToHome() {
+        cancelActiveRequests();
+        destroyChart();
+        if (state.highlightTimer) {
+          clearTimeout(state.highlightTimer);
+          state.highlightTimer = null;
+        }
+        state.activeTicker = "";
+        state.normalizedBars = [];
+        state.candleCount = 0;
+        state.rawChartEvents = [];
+        state.eventsById.clear();
+        state.eventsBySnappedDate.clear();
+        state.pageState = "INITIAL";
+        state.analysisState = "IDLE";
+        setValidationNotice("");
+        el.headerTickerInput.value = "";
+        el.homeTickerInput.value = "";
+        syncVisibility();
+        window.scrollTo({ top: 0, behavior: "smooth" });
+      }
+
       // =========================================================================
       // 7 UI State Rendering Switchboard
       // =========================================================================
       function syncVisibility() {
         const p = state.pageState;
         const a = state.analysisState;
+
+        // Show compact re-search in header only outside Home screen
+        const showHeaderSearch = p !== "INITIAL";
+        el.headerSearchForm.classList.toggle("hidden", !showHeaderSearch);
+        el.headerSearchForm.classList.toggle("flex", showHeaderSearch);
 
         el.stateInitial.classList.toggle("hidden", p !== "INITIAL");
         el.stateChartLoading.classList.toggle("hidden", p !== "CHART_LOADING");
@@ -789,6 +1357,15 @@
           const showResult = a === "COMPLETED" || a === "EMPTY_EVIDENCE";
           el.analysisStateResult.classList.toggle("hidden", !showResult);
           el.emptyEvidenceBanner.classList.toggle("hidden", a !== "EMPTY_EVIDENCE");
+
+          if (state.chart) {
+            requestAnimationFrame(() => {
+              const w = Math.floor(el.chartContainer.clientWidth);
+              if (w > 0 && state.chart) {
+                state.chart.applyOptions({ width: w });
+              }
+            });
+          }
         }
       }
 
@@ -817,79 +1394,133 @@
         state.analysisState = "STAGE2_ERROR";
         el.stage2ErrorCode.textContent = code || "STREAM_ERROR";
         el.stage2ErrorMessage.textContent =
-          message || "2단계 멀티 에이전트 분석 중 오류가 발생했습니다. 상단 주가 차트는 유지됩니다.";
+          message || "2단계 멀티 에이전트 분석 중 오류가 발생했습니다. 좌측 주가 차트와 정량 지표는 유지됩니다.";
+
+        el.summaryStatusNote.textContent = "분석 중단";
+        el.summaryLinesList.replaceChildren(
+          createElementWithText(
+            "li",
+            "text-muted",
+            "2단계 AI 팩트체크 오류가 발생했습니다. 우측 패널의 'AI 분석만 다시 시도' 버튼으로 재실행할 수 있습니다."
+          )
+        );
         syncVisibility();
       }
 
       // =========================================================================
-      // Stage 1: Quant Snapshot & Lightweight Charts v4.2.1 Rendering
+      // Right-Pane View Tabs
       // =========================================================================
+      function setEvidenceTab(tabName) {
+        state.activeEvidenceTab = tabName;
+        document.querySelectorAll(".evidence-tab-btn").forEach((btn) => {
+          const isSelected = btn.getAttribute("data-evidence-tab") === tabName;
+          btn.setAttribute("aria-selected", isSelected ? "true" : "false");
+          if (isSelected) {
+            btn.style.backgroundColor = "var(--bg-subtle)";
+            btn.style.color = "var(--text-primary)";
+            btn.style.border = "1px solid var(--border-strong)";
+          } else {
+            btn.style.backgroundColor = "transparent";
+            btn.style.color = "var(--text-muted)";
+            btn.style.border = "1px solid transparent";
+          }
+        });
+
+        el.sectionChartEvents.classList.toggle("hidden", tabName !== "ALL" && tabName !== "EVENTS");
+        el.sectionCatalysts.classList.toggle("hidden", tabName !== "ALL" && tabName !== "CATALYSTS");
+        el.sectionRisks.classList.toggle("hidden", tabName !== "ALL" && tabName !== "RISKS");
+        el.sectionUnmapped.classList.toggle("hidden", tabName !== "ALL" && tabName !== "UNMAPPED");
+      }
+
+      // =========================================================================
+      // Stage 1: Quant Snapshot (3x2 Grid) & Lightweight Charts v4.2.1 Rendering
+      // =========================================================================
+      function setMetricValue(node, formattedText, toneClass, isMissing) {
+        node.textContent = formattedText;
+        node.title = formattedText;
+        if (isMissing) {
+          node.className = "mt-1 text-[11px] sm:text-xs font-medium tabular-nums truncate text-muted";
+        } else {
+          node.className =
+            "mt-1 text-xs sm:text-sm font-semibold tabular-nums truncate " + (toneClass || "text-primary");
+        }
+      }
+
       function renderQuantSnapshot(ticker, snapshot) {
         el.activeTickerHeading.textContent = ticker;
 
-        const peakDate = snapshot && typeof snapshot.peak_date === "string" && snapshot.peak_date
-          ? snapshot.peak_date
-          : MISSING_LABEL;
-        el.activePeakDateBadge.textContent = "최근 60거래일 고점일(ET): " + peakDate;
+        const peakDate =
+          snapshot && typeof snapshot.peak_date === "string" && snapshot.peak_date
+            ? snapshot.peak_date
+            : MISSING_LABEL;
+        el.activePeakDateBadge.textContent = "60거래일 고점(ET): " + peakDate;
 
-        // Reset analysis header badges until Stage 2 completes
+        // Reset Stage 2 header badges and summary state until stream finishes
         el.activeRiskBadge.classList.add("hidden");
         el.activeRiskBadge.textContent = "";
         el.activeReinvestBadge.classList.add("hidden");
         el.activeReinvestBadge.textContent = "";
+        el.summaryMetaText.textContent = "";
+        el.summaryStatusNote.textContent = "2단계 분석 진행 중";
+        el.summaryLinesList.replaceChildren(
+          createElementWithText(
+            "li",
+            "text-muted",
+            "멀티 에이전트가 공시·뉴스 출처와 재무·오버행 리스크를 검증하고 있습니다..."
+          )
+        );
 
         const changeVal = snapshot ? snapshot.price_change_pct : null;
-        el.metricPriceChange.textContent = formatPercent(changeVal);
-        el.metricPriceChange.className = "mt-1 text-base font-bold tabular-nums";
         if (!isValidNumber(changeVal)) {
-          el.metricPriceChange.classList.add("text-slate-400", "text-sm");
+          setMetricValue(el.metricPriceChange, MISSING_LABEL, "", true);
         } else if (changeVal > 0) {
-          el.metricPriceChange.classList.add("text-emerald-400");
+          setMetricValue(el.metricPriceChange, formatPercent(changeVal), "tone-up", false);
         } else if (changeVal < 0) {
-          el.metricPriceChange.classList.add("text-rose-400");
+          setMetricValue(el.metricPriceChange, formatPercent(changeVal), "tone-down", false);
         } else {
-          el.metricPriceChange.classList.add("text-slate-200");
+          setMetricValue(el.metricPriceChange, formatPercent(changeVal), "text-primary", false);
         }
 
         const volRatioVal = snapshot ? snapshot.volume_ratio : null;
-        el.metricVolumeRatio.textContent = formatRatio(volRatioVal);
-        el.metricVolumeRatio.className =
-          "mt-1 font-bold tabular-nums " +
-          (isValidNumber(volRatioVal)
-            ? volRatioVal >= 2.0
-              ? "text-base text-amber-300"
-              : "text-base text-white"
-            : "text-sm text-slate-400");
+        if (!isValidNumber(volRatioVal)) {
+          setMetricValue(el.metricVolumeRatio, MISSING_LABEL, "", true);
+        } else {
+          setMetricValue(
+            el.metricVolumeRatio,
+            formatRatio(volRatioVal),
+            volRatioVal >= 2.0 ? "tone-warn" : "text-primary",
+            false
+          );
+        }
 
         const mcapVal = snapshot ? snapshot.market_cap : null;
-        el.metricMarketCap.textContent = formatCompactUSD(mcapVal);
-        el.metricMarketCap.className =
-          "mt-1 font-bold tabular-nums " +
-          (isValidNumber(mcapVal) ? "text-base text-white" : "text-sm text-slate-400");
+        setMetricValue(el.metricMarketCap, formatCompactUSD(mcapVal), "text-primary", !isValidNumber(mcapVal));
 
         const cashVal = snapshot ? snapshot.cash : null;
-        el.metricCash.textContent = formatCompactUSD(cashVal);
-        el.metricCash.className =
-          "mt-1 font-bold tabular-nums " +
-          (isValidNumber(cashVal) ? "text-base text-emerald-200" : "text-sm text-slate-400");
+        setMetricValue(
+          el.metricCash,
+          formatCompactUSD(cashVal),
+          "tone-up",
+          !isValidNumber(cashVal)
+        );
 
         const debtVal = snapshot ? snapshot.debt : null;
-        el.metricDebt.textContent = formatCompactUSD(debtVal);
-        el.metricDebt.className =
-          "mt-1 font-bold tabular-nums " +
-          (isValidNumber(debtVal) ? "text-base text-rose-200" : "text-sm text-slate-400");
+        setMetricValue(
+          el.metricDebt,
+          formatCompactUSD(debtVal),
+          "tone-down",
+          !isValidNumber(debtVal)
+        );
 
         const netIncomeVal = snapshot ? snapshot.net_income : null;
-        el.metricNetIncome.textContent = formatCompactUSD(netIncomeVal);
-        el.metricNetIncome.className = "mt-1 font-bold tabular-nums";
         if (!isValidNumber(netIncomeVal)) {
-          el.metricNetIncome.classList.add("text-sm", "text-slate-400");
+          setMetricValue(el.metricNetIncome, MISSING_LABEL, "", true);
         } else if (netIncomeVal > 0) {
-          el.metricNetIncome.classList.add("text-base", "text-emerald-300");
+          setMetricValue(el.metricNetIncome, formatCompactUSD(netIncomeVal), "tone-up", false);
         } else if (netIncomeVal < 0) {
-          el.metricNetIncome.classList.add("text-base", "text-rose-300");
+          setMetricValue(el.metricNetIncome, formatCompactUSD(netIncomeVal), "tone-down", false);
         } else {
-          el.metricNetIncome.classList.add("text-base", "text-slate-200");
+          setMetricValue(el.metricNetIncome, formatCompactUSD(netIncomeVal), "text-primary", false);
         }
       }
 
@@ -915,6 +1546,8 @@
         destroyChart();
         state.eventsById.clear();
         state.eventsBySnappedDate.clear();
+        state.rawChartEvents = [];
+        syncMarkerFilterUI();
 
         if (typeof window.LightweightCharts === "undefined") {
           el.chartFallbackNotice.textContent =
@@ -926,29 +1559,34 @@
         el.chartFallbackNotice.textContent = "";
 
         const sortedBars = Array.isArray(ohlcvList)
-          ? [...ohlcvList].sort((a, b) => String(a.time).localeCompare(String(b.time)))
+          ? [...ohlcvList].sort((a, b) => String(a && a.time ? a.time : "").localeCompare(String(b && b.time ? b.time : "")))
           : [];
 
-        const containerWidth = el.chartContainer.clientWidth || 800;
+        const palette = getPalette();
+        const containerWidth = Math.max(280, Math.floor(el.chartContainer.clientWidth || 640));
+        const chartHeight = el.chartContainer.clientHeight || 380;
+
         const chart = window.LightweightCharts.createChart(el.chartContainer, {
           width: containerWidth,
-          height: 420,
+          height: chartHeight,
           layout: {
-            background: { color: "#020617" },
-            textColor: "#cbd5e1",
+            background: getSolidBackground(palette.chartBg),
+            textColor: palette.chartText,
           },
           grid: {
-            vertLines: { color: "#1e293b" },
-            horzLines: { color: "#1e293b" },
+            vertLines: { color: palette.chartGrid },
+            horzLines: { color: palette.chartGrid },
           },
           crosshair: {
             mode: window.LightweightCharts.CrosshairMode.Normal,
+            vertLine: { color: palette.crosshair, labelBackgroundColor: palette.chartText },
+            horzLine: { color: palette.crosshair, labelBackgroundColor: palette.chartText },
           },
           rightPriceScale: {
-            borderColor: "#334155",
+            borderColor: palette.chartBorder,
           },
           timeScale: {
-            borderColor: "#334155",
+            borderColor: palette.chartBorder,
             timeVisible: false,
             rightOffset: 3,
             minBarSpacing: 1,
@@ -956,12 +1594,12 @@
         });
 
         const candlestickSeries = chart.addCandlestickSeries({
-          upColor: "#10b981",
-          downColor: "#ef4444",
-          borderUpColor: "#10b981",
-          borderDownColor: "#ef4444",
-          wickUpColor: "#10b981",
-          wickDownColor: "#ef4444",
+          upColor: palette.upColor,
+          downColor: palette.downColor,
+          borderUpColor: palette.upWick,
+          borderDownColor: palette.downWick,
+          wickUpColor: palette.upWick,
+          wickDownColor: palette.downWick,
         });
 
         candlestickSeries.priceScale().applyOptions({
@@ -983,12 +1621,12 @@
           },
         });
 
-        const candleData = [];
-        const volumeData = [];
+        const dedupedBarMap = new Map();
         for (const bar of sortedBars) {
           if (
             !bar ||
             typeof bar.time !== "string" ||
+            !ISO_DATE_RE.test(bar.time.trim()) ||
             !isValidNumber(bar.open) ||
             !isValidNumber(bar.high) ||
             !isValidNumber(bar.low) ||
@@ -996,27 +1634,41 @@
           ) {
             continue;
           }
-          candleData.push({
-            time: bar.time,
+          const cleanTime = bar.time.trim();
+          dedupedBarMap.set(cleanTime, {
+            time: cleanTime,
             open: bar.open,
             high: bar.high,
             low: bar.low,
             close: bar.close,
+            volume: isValidNumber(bar.volume) ? bar.volume : null,
           });
-          if (isValidNumber(bar.volume)) {
+        }
+
+        const candleData = [];
+        const volumeData = [];
+        const normalizedBars = [];
+        for (const barRecord of dedupedBarMap.values()) {
+          normalizedBars.push(barRecord);
+          candleData.push({
+            time: barRecord.time,
+            open: barRecord.open,
+            high: barRecord.high,
+            low: barRecord.low,
+            close: barRecord.close,
+          });
+          if (isValidNumber(barRecord.volume)) {
             volumeData.push({
-              time: bar.time,
-              value: bar.volume,
-              color:
-                bar.close >= bar.open
-                  ? "rgba(16, 185, 129, 0.35)"
-                  : "rgba(239, 68, 68, 0.35)",
+              time: barRecord.time,
+              value: barRecord.volume,
+              color: barRecord.close >= barRecord.open ? palette.volUp : palette.volDown,
             });
           }
         }
 
         candlestickSeries.setData(candleData);
         volumeSeries.setData(volumeData);
+        state.normalizedBars = normalizedBars;
         state.candleCount = candleData.length;
         state.chart = chart;
         state.candlestickSeries = candlestickSeries;
@@ -1055,31 +1707,41 @@
       }
 
       // =========================================================================
-      // Marker Overlay (Ascending time sort enforced) & Click -> Card Highlight
+      // Marker Overlay (Filtered + Ascending time sort enforced) & Card Sync
       // =========================================================================
-      function applyChartMarkers(chartEvents) {
-        state.eventsById.clear();
-        state.eventsBySnappedDate.clear();
-
-        const validEvents = Array.isArray(chartEvents)
-          ? chartEvents.filter(
-              (ev) => ev && typeof ev.snapped_date === "string" && ev.snapped_date.trim() !== ""
-            )
-          : [];
-
-        // Strictly sort ascending by snapped_date (time) before calling setMarkers
-        validEvents.sort((a, b) => {
+      function sortEventsAscending(events) {
+        return [...events].sort((a, b) => {
           const cmp = a.snapped_date.localeCompare(b.snapped_date);
           if (cmp !== 0) return cmp;
           const origCmp = String(a.original_date || "").localeCompare(String(b.original_date || ""));
           if (origCmp !== 0) return origCmp;
           return String(a.event_id || "").localeCompare(String(b.event_id || ""));
         });
+      }
 
-        const markers = [];
-        for (const ev of validEvents) {
-          const style = getEventStyle(ev.event_type);
-          const id = String(ev.event_id || "");
+      function applyChartMarkers() {
+        state.eventsById.clear();
+        state.eventsBySnappedDate.clear();
+
+        const validEvents = [];
+        if (Array.isArray(state.rawChartEvents)) {
+          for (const ev of state.rawChartEvents) {
+            if (!ev || typeof ev.snapped_date !== "string") {
+              continue;
+            }
+            const snapped = ev.snapped_date.trim();
+            if (!ISO_DATE_RE.test(snapped)) {
+              continue;
+            }
+            validEvents.push(snapped === ev.snapped_date ? ev : { ...ev, snapped_date: snapped });
+          }
+        }
+
+        const sortedAll = sortEventsAscending(validEvents);
+
+        // Keep lookup maps indexed for all valid chart events
+        for (const ev of sortedAll) {
+          const id = ev.event_id !== undefined && ev.event_id !== null ? String(ev.event_id).trim() : "";
           if (id) {
             state.eventsById.set(id, ev);
           }
@@ -1087,31 +1749,63 @@
             state.eventsBySnappedDate.set(ev.snapped_date, []);
           }
           state.eventsBySnappedDate.get(ev.snapped_date).push(ev);
-
-          const markerText = ev.is_non_trading_day
-            ? style.shortTag + "(보정)"
-            : style.shortTag;
-
-          markers.push({
-            id: id,
-            time: ev.snapped_date,
-            position: style.markerPosition,
-            color: style.color,
-            shape: style.markerShape,
-            text: markerText,
-          });
         }
+
+        // Apply active marker type toggles while preserving ascending time order
+        const filteredEvents = sortedAll.filter((ev) => {
+          const meta = getEventMeta(ev.event_type);
+          return Boolean(state.markerFilters[meta.filterKey]);
+        });
+
+        const markers = filteredEvents.map((ev) => {
+          const meta = getEventMeta(ev.event_type);
+          const id = ev.event_id !== undefined && ev.event_id !== null ? String(ev.event_id).trim() : "";
+          const markerText = ev.is_non_trading_day
+            ? meta.chartShortTag + "(보정)"
+            : meta.chartShortTag;
+
+          const markerObj = {
+            time: ev.snapped_date,
+            position: meta.markerPosition,
+            color: getMarkerColor(ev.event_type),
+            shape: meta.markerShape,
+            text: markerText,
+          };
+          if (id) {
+            markerObj.id = id;
+          }
+          return markerObj;
+        });
 
         if (state.candlestickSeries) {
-          state.candlestickSeries.setMarkers(markers);
+          try {
+            state.candlestickSeries.setMarkers(markers);
+          } catch (markerErr) {
+            console.error("[frontend] [MarkerRenderError]", markerErr);
+          }
         }
 
-        el.chartMarkerHint.textContent =
-          markers.length > 0
-            ? "총 " + markers.length + "개 이벤트 마커 표시됨 · 마커 또는 거래일 클릭 시 하단 상세 카드로 이동합니다."
-            : "차트 범위 내에 매핑된 이벤트 마커가 없습니다.";
+        syncMarkerFilterUI();
 
-        return validEvents;
+        if (sortedAll.length === 0) {
+          el.chartMarkerHint.textContent = "차트 기간 내 매핑된 이벤트 마커가 없습니다.";
+        } else if (markers.length === 0) {
+          el.chartMarkerHint.textContent =
+            "선택된 필터에 해당하는 마커가 없습니다 (전체 " + sortedAll.length + "건 중 0건 표시).";
+        } else {
+          el.chartMarkerHint.textContent =
+            markers.length + " / " + sortedAll.length + "개 마커 표시 · 클릭 시 우측 카드로 이동";
+        }
+
+        return sortedAll;
+      }
+
+      function toggleMarkerFilter(filterKey) {
+        if (!Object.prototype.hasOwnProperty.call(state.markerFilters, filterKey)) {
+          return;
+        }
+        state.markerFilters[filterKey] = !state.markerFilters[filterKey];
+        applyChartMarkers();
       }
 
       function highlightEventCards(eventIds) {
@@ -1123,22 +1817,27 @@
           state.highlightTimer = null;
         }
 
+        // Ensure chart events section is visible even if user switched to another tab
+        if (state.activeEvidenceTab !== "ALL" && state.activeEvidenceTab !== "EVENTS") {
+          setEvidenceTab("ALL");
+        }
+
         const previous = el.chartEventsList.querySelectorAll(".card-highlight-pulse");
         previous.forEach((node) => node.classList.remove("card-highlight-pulse"));
 
+        const targetSet = new Set(eventIds.map((id) => String(id)));
         let firstTarget = null;
-        for (const eventId of eventIds) {
-          const card = document.querySelector('[data-event-id="' + CSS.escape(eventId) + '"]');
-          if (card) {
+        el.chartEventsList.querySelectorAll("[data-event-id]").forEach((card) => {
+          if (targetSet.has(card.dataset.eventId || "")) {
             card.classList.add("card-highlight-pulse");
             if (!firstTarget) {
               firstTarget = card;
             }
           }
-        }
+        });
 
         if (firstTarget) {
-          firstTarget.scrollIntoView({ behavior: "smooth", block: "center" });
+          firstTarget.scrollIntoView({ behavior: "smooth", block: "nearest" });
           state.highlightTimer = setTimeout(() => {
             const active = el.chartEventsList.querySelectorAll(".card-highlight-pulse");
             active.forEach((node) => node.classList.remove("card-highlight-pulse"));
@@ -1185,32 +1884,54 @@
           const isCurrent = state.currentStep === stepInfo.id;
 
           const li = document.createElement("li");
-          li.className =
-            "flex items-center gap-2 rounded-lg border px-3 py-2 transition " +
-            (isCurrent
-              ? "border-sky-500/60 bg-sky-500/15 text-sky-200 font-semibold"
-              : isDone
-                ? "border-emerald-500/40 bg-emerald-500/10 text-emerald-300"
-                : "border-slate-800 bg-slate-950/60 text-slate-500");
+          li.className = "flex items-center justify-between gap-2 rounded-md border px-3 py-2 text-xs transition";
+          if (isCurrent) {
+            li.style.borderColor = "var(--accent-verify)";
+            li.style.backgroundColor = "var(--bg-subtle)";
+            li.style.color = "var(--text-primary)";
+            li.classList.add("font-semibold");
+          } else if (isDone) {
+            li.style.borderColor = "var(--border-hairline)";
+            li.style.backgroundColor = "var(--bg-subtle)";
+            li.style.color = "var(--text-secondary)";
+          } else {
+            li.style.borderColor = "var(--border-hairline)";
+            li.style.backgroundColor = "transparent";
+            li.style.color = "var(--text-muted)";
+          }
+
+          const left = document.createElement("span");
+          left.className = "inline-flex items-center gap-2";
 
           const dot = document.createElement("span");
-          dot.className =
-            "w-2 h-2 rounded-full shrink-0 " +
-            (isCurrent
-              ? "bg-sky-400 animate-pulse"
-              : isDone
-                ? "bg-emerald-400"
-                : "bg-slate-600");
+          dot.className = "w-2 h-2 rounded-full shrink-0";
+          if (isCurrent) {
+            dot.style.backgroundColor = "var(--accent-verify)";
+            dot.classList.add("animate-pulse");
+          } else if (isDone) {
+            dot.style.backgroundColor = "var(--accent-verify)";
+          } else {
+            dot.style.backgroundColor = "var(--border-strong)";
+          }
 
-          const text = createElementWithText("span", "", stepInfo.label);
-          li.appendChild(dot);
-          li.appendChild(text);
+          left.appendChild(dot);
+          left.appendChild(createElementWithText("span", "", stepInfo.label));
+
+          const statusText = createElementWithText(
+            "span",
+            "text-[11px] tabular-nums",
+            isCurrent ? "진행 중" : isDone ? "완료" : "대기"
+          );
+
+          li.appendChild(left);
+          li.appendChild(statusText);
           el.sseStepsList.appendChild(li);
         }
       }
 
       function updateProgressUI(payload) {
-        const stepId = payload && typeof payload.step === "string" ? payload.step : "";
+        const rawStepId = payload && typeof payload.step === "string" ? payload.step : "";
+        const stepId = STEP_ALIASES[rawStepId] || rawStepId;
         const message = payload && typeof payload.message === "string" ? payload.message : "";
 
         if (state.currentStep && state.currentStep !== stepId) {
@@ -1227,7 +1948,7 @@
             }
           }
           state.currentStep = stepId;
-          el.sseStepTag.textContent = stepId.toUpperCase();
+          el.sseStepTag.textContent = rawStepId.toUpperCase();
         }
         if (message) {
           el.sseLiveMessage.textContent = message;
@@ -1238,12 +1959,13 @@
       function renderEventCards(sortedEvents) {
         el.chartEventsList.replaceChildren();
         el.chartEventsCount.textContent = sortedEvents.length + "건";
+        el.tabCountEvents.textContent = String(sortedEvents.length);
 
         if (sortedEvents.length === 0) {
           el.chartEventsList.appendChild(
             createElementWithText(
               "p",
-              "text-sm text-slate-400 md:col-span-2 rounded-xl border border-slate-800 bg-slate-950/60 p-4",
+              "text-xs text-muted rounded-lg surface-subtle p-3.5",
               "차트 기간 내에 매핑된 이벤트 마커가 없습니다. 아래 '차트 미매핑 근거 자료' 또는 리스크 감사 결과를 확인해 주세요."
             )
           );
@@ -1251,11 +1973,10 @@
         }
 
         for (const ev of sortedEvents) {
-          const style = getEventStyle(ev.event_type);
+          const meta = getEventMeta(ev.event_type);
           const card = document.createElement("article");
           card.dataset.eventId = String(ev.event_id || "");
-          card.className =
-            "rounded-xl border border-slate-800 bg-slate-950/80 p-4 space-y-2.5 transition";
+          card.className = "rounded-lg surface-subtle p-3.5 space-y-2 transition";
 
           const topRow = document.createElement("div");
           topRow.className = "flex flex-wrap items-center justify-between gap-2";
@@ -1265,15 +1986,15 @@
           badgesWrap.appendChild(
             createElementWithText(
               "span",
-              "text-[11px] font-bold px-2 py-0.5 rounded border " + style.badgeClass,
-              style.label + " (" + ev.event_type + ")"
+              "text-[11px] font-semibold px-2 py-0.5 rounded-md border " + meta.badgeClass,
+              meta.cardTierLabel
             )
           );
           if (ev.is_non_trading_day) {
             badgesWrap.appendChild(
               createElementWithText(
                 "span",
-                "text-[11px] font-semibold px-2 py-0.5 rounded border bg-amber-500/15 border-amber-500/40 text-amber-300",
+                "text-[11px] font-semibold px-2 py-0.5 rounded-md border bg-amber-500/10 border-amber-600/30 text-amber-800 dark:text-amber-300",
                 "비거래일 보정"
               )
             );
@@ -1281,8 +2002,8 @@
 
           const dateTag = createElementWithText(
             "span",
-            "text-xs font-mono text-slate-400 tabular-nums",
-            "차트 표시일: " + (ev.snapped_date || MISSING_LABEL)
+            "text-[11px] font-mono text-muted tabular-nums",
+            "차트일 " + (ev.snapped_date || MISSING_LABEL)
           );
 
           topRow.appendChild(badgesWrap);
@@ -1290,24 +2011,24 @@
           card.appendChild(topRow);
 
           card.appendChild(
-            createElementWithText("h4", "text-sm font-semibold text-white leading-snug", ev.label || "")
+            createElementWithText("h4", "text-xs sm:text-sm font-semibold text-primary leading-snug", ev.label || "")
           );
 
           if (ev.is_non_trading_day) {
             const nonTradingBox = document.createElement("div");
             nonTradingBox.className =
-              "rounded-lg border border-amber-500/30 bg-amber-950/30 px-3 py-2 text-xs text-amber-200 space-y-0.5";
+              "rounded-md border border-amber-600/25 bg-amber-500/10 px-2.5 py-2 text-[11px] text-amber-900 dark:text-amber-200 space-y-0.5";
             nonTradingBox.appendChild(
               createElementWithText(
                 "div",
-                "font-semibold",
+                "font-semibold tabular-nums",
                 "원래 발생일(ET): " + (ev.original_date || MISSING_LABEL)
               )
             );
             nonTradingBox.appendChild(
               createElementWithText(
                 "div",
-                "text-amber-300/90",
+                "opacity-90",
                 ev.non_trading_note || DEFAULT_NON_TRADING_NOTE
               )
             );
@@ -1316,17 +2037,17 @@
             card.appendChild(
               createElementWithText(
                 "div",
-                "text-xs text-slate-400 tabular-nums",
+                "text-[11px] text-muted tabular-nums",
                 "발생일(ET): " + (ev.original_date || ev.snapped_date || MISSING_LABEL)
               )
             );
           }
 
           const footerRow = document.createElement("div");
-          footerRow.className = "flex flex-wrap items-center justify-between gap-2 pt-1 border-t border-slate-800/80";
-          footerRow.appendChild(createSafeExternalLink(ev.url, "검증된 원문 출처 열기 ↗"));
+          footerRow.className = "flex flex-wrap items-center justify-between gap-2 pt-1.5 border-t hairline-divider";
+          footerRow.appendChild(createSafeExternalLink(ev.url, "검증된 원문 출처 ↗"));
           footerRow.appendChild(
-            createElementWithText("span", "text-[11px] font-mono text-slate-500", "#" + (ev.event_id || ""))
+            createElementWithText("span", "text-[11px] font-mono text-muted tabular-nums", "#" + (ev.event_id || ""))
           );
           card.appendChild(footerRow);
 
@@ -1338,12 +2059,13 @@
         el.catalystsList.replaceChildren();
         const items = Array.isArray(catalysts) ? catalysts : [];
         el.catalystsCount.textContent = items.length + "건";
+        el.tabCountCatalysts.textContent = String(items.length);
 
         if (items.length === 0) {
           el.catalystsList.appendChild(
             createElementWithText(
               "p",
-              "text-sm text-slate-400 rounded-xl border border-slate-800 bg-slate-950/60 p-4",
+              "text-xs text-muted rounded-lg surface-subtle p-3.5",
               "검증된 상승 재료(Catalyst)가 확인되지 않았습니다."
             )
           );
@@ -1351,31 +2073,31 @@
         }
 
         for (const item of items) {
-          const style = getEventStyle(item.event_type);
+          const meta = getEventMeta(item.event_type);
           const card = document.createElement("article");
-          card.className = "rounded-xl border border-slate-800 bg-slate-950/75 p-4 space-y-2";
+          card.className = "rounded-lg surface-subtle p-3.5 space-y-2";
 
           const header = document.createElement("div");
           header.className = "flex flex-wrap items-center justify-between gap-2";
           header.appendChild(
             createElementWithText(
               "span",
-              "text-[11px] font-bold px-2 py-0.5 rounded border " + style.badgeClass,
-              style.label + " (" + (item.event_type || "UNKNOWN") + ")"
+              "text-[11px] font-semibold px-2 py-0.5 rounded-md border " + meta.badgeClass,
+              meta.cardTierLabel
             )
           );
           header.appendChild(
             createElementWithText(
               "span",
-              "text-xs text-slate-400 tabular-nums",
+              "text-[11px] text-muted tabular-nums",
               item.original_date ? "ET " + item.original_date : "날짜 미확인"
             )
           );
 
           card.appendChild(header);
-          card.appendChild(createElementWithText("h4", "text-sm font-semibold text-white", item.label || ""));
+          card.appendChild(createElementWithText("h4", "text-xs sm:text-sm font-semibold text-primary", item.label || ""));
           card.appendChild(
-            createElementWithText("p", "text-xs text-slate-300 leading-relaxed", item.summary || "")
+            createElementWithText("p", "text-xs text-secondary leading-relaxed", item.summary || "")
           );
           if (item.url) {
             const linkWrap = document.createElement("div");
@@ -1392,12 +2114,13 @@
         el.risksList.replaceChildren();
         const items = Array.isArray(risks) ? risks : [];
         el.risksCount.textContent = items.length + "건";
+        el.tabCountRisks.textContent = String(items.length);
 
         if (items.length === 0) {
           el.risksList.appendChild(
             createElementWithText(
               "p",
-              "text-sm text-slate-400 rounded-xl border border-slate-800 bg-slate-950/60 p-4",
+              "text-xs text-muted rounded-lg surface-subtle p-3.5",
               "특이 오버행 또는 중대 악재 리스크 항목이 보고되지 않았습니다."
             )
           );
@@ -1408,13 +2131,13 @@
           const severity = String(risk.severity || "MODERATE").toUpperCase();
           const sevClass =
             severity === "HIGH"
-              ? "bg-rose-500/20 border-rose-500/50 text-rose-300"
+              ? "bg-rose-500/10 border-rose-600/35 text-rose-800 dark:text-rose-300"
               : severity === "LOW"
-                ? "bg-slate-700/60 border-slate-600 text-slate-200"
-                : "bg-amber-500/15 border-amber-500/40 text-amber-300";
+                ? "bg-gray-500/10 border-gray-400/30 text-gray-700 dark:text-gray-300"
+                : "bg-amber-500/10 border-amber-600/30 text-amber-800 dark:text-amber-300";
 
           const card = document.createElement("article");
-          card.className = "rounded-xl border border-slate-800 bg-slate-950/75 p-4 space-y-2";
+          card.className = "rounded-lg surface-subtle p-3.5 space-y-2";
 
           const header = document.createElement("div");
           header.className = "flex flex-wrap items-center justify-between gap-2";
@@ -1424,14 +2147,14 @@
           leftTags.appendChild(
             createElementWithText(
               "span",
-              "text-[11px] font-bold px-2 py-0.5 rounded border " + sevClass,
+              "text-[11px] font-bold px-2 py-0.5 rounded-md border " + sevClass,
               severity
             )
           );
           leftTags.appendChild(
             createElementWithText(
               "span",
-              "text-[11px] font-mono px-2 py-0.5 rounded bg-slate-800 text-slate-300",
+              "text-[11px] font-mono px-2 py-0.5 rounded-md border hairline-divider text-secondary",
               risk.category || "RISK"
             )
           );
@@ -1440,15 +2163,15 @@
           header.appendChild(
             createElementWithText(
               "span",
-              "text-xs text-slate-400 tabular-nums",
+              "text-[11px] text-muted tabular-nums",
               risk.original_date ? "ET " + risk.original_date : "정량/상시 점검"
             )
           );
 
           card.appendChild(header);
-          card.appendChild(createElementWithText("h4", "text-sm font-semibold text-white", risk.label || ""));
+          card.appendChild(createElementWithText("h4", "text-xs sm:text-sm font-semibold text-primary", risk.label || ""));
           card.appendChild(
-            createElementWithText("p", "text-xs text-slate-300 leading-relaxed", risk.summary || "")
+            createElementWithText("p", "text-xs text-secondary leading-relaxed", risk.summary || "")
           );
 
           if (risk.url) {
@@ -1458,7 +2181,7 @@
             card.appendChild(linkWrap);
           } else {
             card.appendChild(
-              createElementWithText("div", "text-[11px] text-slate-500", "외부 기사 링크 없음 (정량 재무 스냅샷 기반 감사)")
+              createElementWithText("div", "text-[11px] text-muted", "외부 기사 링크 없음 (정량 재무 스냅샷 기반 감사)")
             );
           }
 
@@ -1470,12 +2193,13 @@
         el.unmappedList.replaceChildren();
         const items = Array.isArray(unmappedList) ? unmappedList : [];
         el.unmappedCount.textContent = items.length + "건";
+        el.tabCountUnmapped.textContent = String(items.length);
 
         if (items.length === 0) {
           el.unmappedList.appendChild(
             createElementWithText(
               "p",
-              "text-xs text-slate-500 rounded-xl border border-slate-800/80 bg-slate-950/50 p-3.5",
+              "text-xs text-muted rounded-lg surface-subtle p-3.5",
               "차트 미매핑 근거 자료가 없습니다."
             )
           );
@@ -1485,12 +2209,12 @@
         for (const item of items) {
           const reasonMeta = UNMAPPED_REASON_META[item.reason] || {
             label: String(item.reason || "UNMAPPED"),
-            badgeClass: "bg-slate-700/70 border-slate-600 text-slate-200",
+            badgeClass: "bg-gray-500/10 border-gray-400/30 text-gray-700 dark:text-gray-300",
           };
-          const evStyle = getEventStyle(item.event_type);
+          const evMeta = getEventMeta(item.event_type);
 
           const card = document.createElement("article");
-          card.className = "rounded-xl border border-slate-800 bg-slate-950/75 p-4 space-y-2";
+          card.className = "rounded-lg surface-subtle p-3.5 space-y-2";
 
           const topRow = document.createElement("div");
           topRow.className = "flex flex-wrap items-center justify-between gap-2";
@@ -1500,15 +2224,15 @@
           tagsWrap.appendChild(
             createElementWithText(
               "span",
-              "text-[11px] font-semibold px-2 py-0.5 rounded border " + reasonMeta.badgeClass,
+              "text-[11px] font-semibold px-2 py-0.5 rounded-md border " + reasonMeta.badgeClass,
               reasonMeta.label
             )
           );
           tagsWrap.appendChild(
             createElementWithText(
               "span",
-              "text-[11px] font-bold px-2 py-0.5 rounded border " + evStyle.badgeClass,
-              evStyle.label
+              "text-[11px] font-semibold px-2 py-0.5 rounded-md border " + evMeta.badgeClass,
+              evMeta.cardTierLabel
             )
           );
 
@@ -1516,20 +2240,20 @@
           topRow.appendChild(
             createElementWithText(
               "span",
-              "text-xs text-slate-400 tabular-nums",
+              "text-[11px] text-muted tabular-nums",
               item.original_date ? "발생일(ET): " + item.original_date : "발생일: 미확인"
             )
           );
 
           card.appendChild(topRow);
-          card.appendChild(createElementWithText("h4", "text-sm font-semibold text-white", item.label || ""));
+          card.appendChild(createElementWithText("h4", "text-xs sm:text-sm font-semibold text-primary", item.label || ""));
           if (item.note) {
-            card.appendChild(createElementWithText("p", "text-xs text-slate-400", item.note));
+            card.appendChild(createElementWithText("p", "text-xs text-muted", item.note));
           }
           if (item.url) {
             const linkWrap = document.createElement("div");
             linkWrap.className = "pt-1";
-            linkWrap.appendChild(createSafeExternalLink(item.url, "검증된 원문 출처 열기 ↗"));
+            linkWrap.appendChild(createSafeExternalLink(item.url, "검증된 원문 출처 ↗"));
             card.appendChild(linkWrap);
           }
 
@@ -1542,22 +2266,24 @@
         const riskStyle = RISK_LEVEL_STYLE[riskLevel] || RISK_LEVEL_STYLE.SPECULATIVE;
 
         el.activeRiskBadge.textContent = riskStyle.label;
-        el.activeRiskBadge.className = "text-xs font-bold px-2.5 py-1 rounded-full border " + riskStyle.badgeClass;
+        el.activeRiskBadge.className = "text-xs font-semibold px-2.5 py-0.5 rounded-md border " + riskStyle.badgeClass;
 
         el.activeReinvestBadge.textContent = result && result.reinvestigated
           ? "동적 재조사 1회 수행됨"
           : "1차 감사 완료";
         el.activeReinvestBadge.classList.remove("hidden");
 
-        // Overlay sorted markers on Stage 1 chart
-        const sortedEvents = applyChartMarkers(result ? result.chart_events : []);
+        // Store raw events and overlay sorted/filtered markers on Stage 1 chart
+        state.rawChartEvents = result && Array.isArray(result.chart_events) ? result.chart_events : [];
+        const sortedEvents = applyChartMarkers();
 
-        // Render summary lines
+        // Render summary lines in Left Pane
+        el.summaryStatusNote.textContent = result && result.reinvestigated ? "재조사 포함 완료" : "검증 완료";
         el.summaryLinesList.replaceChildren();
         const summaryLines = result && Array.isArray(result.summary_lines) ? result.summary_lines : [];
         if (summaryLines.length === 0) {
           el.summaryLinesList.appendChild(
-            createElementWithText("li", "text-slate-400", "요약 문장이 생성되지 않았습니다.")
+            createElementWithText("li", "text-muted", "요약 문장이 생성되지 않았습니다.")
           );
         } else {
           for (const line of summaryLines) {
@@ -1572,11 +2298,11 @@
         el.summaryMetaText.textContent =
           "차트 마커 " +
           sortedEvents.length +
-          "건 · 재료 " +
+          "건 · 호재 " +
           catalysts.length +
           "건 · 리스크 " +
           risks.length +
-          "건 · 미매핑 " +
+          "건 · 차트 외 " +
           unmapped.length +
           "건";
 
@@ -1584,6 +2310,7 @@
         renderCatalystsList(catalysts);
         renderRisksList(risks);
         renderUnmappedEvidences(unmapped);
+        setEvidenceTab("ALL");
 
         // Determine STATE 5 (EMPTY_EVIDENCE) vs STATE 4 (COMPLETED)
         const hasOfficialCatalyst = catalysts.some((c) => c && c.event_type === "OFFICIAL");
@@ -1596,12 +2323,12 @@
             el.emptyEvidenceTitle.textContent = NO_OFFICIAL_VERDICT;
             el.emptyEvidenceDesc.textContent =
               sortedEvents.length === 0
-                ? "차트 기간 내 매핑된 공식 이벤트 마커가 없으며, 확인된 공식 공시·IR 재료가 부재합니다. 하단 미매핑 근거 자료와 리스크 감사 내역을 함께 확인하세요."
+                ? "차트 기간 내 매핑된 공식 이벤트 마커가 없으며, 확인된 공식 공시·IR 재료가 부재합니다. 미매핑 근거 자료와 리스크 감사 내역을 함께 확인하세요."
                 : "공식 공시·IR(OFFICIAL) 근거가 확인되지 않았습니다. 차트에는 확인된 언론·루머 또는 리스크 마커만 표시됩니다.";
           } else {
             el.emptyEvidenceTitle.textContent = "차트에 매핑된 이벤트 마커가 없습니다";
             el.emptyEvidenceDesc.textContent =
-              "수집된 근거가 차트 시작일 이전 과거 이벤트(OUT_OF_CHART_RANGE), 날짜 미확인(UNDATED), 또는 직후 거래일 미도래 비거래일 이벤트(FUTURE_NON_TRADING_DAY)로 분류되었습니다.";
+              "수집된 근거가 차트 시작일 이전 과거 이벤트(OUT_OF_CHART_RANGE), 날짜 미확인(UNDATED), 또는 직후 거래일 미도래(FUTURE_NON_TRADING_DAY)로 분류되었습니다.";
           }
         } else {
           state.analysisState = "COMPLETED";
@@ -1623,44 +2350,68 @@
         el.chartLoadingTitle.textContent = ticker + " 1단계 주가 차트 및 정량 스냅샷 조회 중...";
         syncVisibility();
 
+        let response = null;
         try {
-          const response = await fetch("/api/v1/chart/" + encodeURIComponent(ticker), {
+          response = await fetch("/api/v1/chart/" + encodeURIComponent(ticker), {
             method: "GET",
             headers: { Accept: "application/json" },
             signal: controller.signal,
           });
-
+        } catch (err) {
+          if (state.activeAbortController === controller) {
+            state.activeAbortController = null;
+          }
+          if (err && err.name === "AbortError") {
+            return;
+          }
           if (seq !== state.requestSeq) {
             return;
           }
-
-          let payload = null;
-          try {
-            payload = await response.json();
-          } catch (_jsonErr) {
-            payload = null;
+          enterStage1ErrorState(
+            "NETWORK_ERROR",
+            "네트워크 오류로 1단계 주가 데이터를 조회하지 못했습니다: " + (err && err.message ? err.message : String(err))
+          );
+          return;
+        } finally {
+          if (state.activeAbortController === controller) {
+            state.activeAbortController = null;
           }
+        }
 
-          if (!response.ok) {
-            const errCode = payload && typeof payload.code === "string" ? payload.code : "HTTP_" + response.status;
-            const errMsg =
-              payload && typeof payload.message === "string"
-                ? payload.message
+        if (seq !== state.requestSeq) {
+          return;
+        }
+
+        let payload = null;
+        try {
+          payload = await response.json();
+        } catch (_jsonErr) {
+          payload = null;
+        }
+
+        if (!response.ok) {
+          const errCode = payload && typeof payload.code === "string" ? payload.code : "HTTP_" + response.status;
+          const errMsg =
+            payload && typeof payload.message === "string"
+              ? payload.message
+              : payload && typeof payload.detail === "string"
+                ? payload.detail
                 : "차트 데이터를 불러오지 못했습니다 (HTTP " + response.status + ").";
 
-            if (response.status === 400 && errCode === "INVALID_TICKER") {
-              enterInvalidTickerState(errMsg);
-            } else {
-              enterStage1ErrorState(errCode, errMsg);
-            }
-            return;
+          if (response.status === 400 && errCode === "INVALID_TICKER") {
+            enterInvalidTickerState(errMsg);
+          } else {
+            enterStage1ErrorState(errCode, errMsg);
           }
+          return;
+        }
 
-          if (!payload || !Array.isArray(payload.ohlcv)) {
-            enterStage1ErrorState("INVALID_RESPONSE", "서버로부터 올바른 차트 응답 형식을 받지 못했습니다.");
-            return;
-          }
+        if (!payload || !Array.isArray(payload.ohlcv)) {
+          enterStage1ErrorState("INVALID_RESPONSE", "서버로부터 올바른 차트 응답 형식을 받지 못했습니다.");
+          return;
+        }
 
+        try {
           // Stage 1 succeeded: reveal workspace immediately so container has layout width
           state.activeTicker = payload.ticker || ticker;
           state.pageState = "ACTIVE";
@@ -1672,21 +2423,13 @@
 
           // Stage 2: start SSE stream immediately after Stage 1 render
           startStage2AnalysisStream(state.activeTicker, seq);
-        } catch (err) {
-          if (err && err.name === "AbortError") {
-            return;
-          }
-          if (seq !== state.requestSeq) {
-            return;
-          }
+        } catch (renderErr) {
+          console.error("[frontend] [Stage1RenderError]", renderErr);
           enterStage1ErrorState(
-            "NETWORK_ERROR",
-            "네트워크 오류로 1단계 주가 데이터를 조회하지 못했습니다: " + (err && err.message ? err.message : String(err))
+            "UI_RENDER_ERROR",
+            "차트 화면을 렌더링하는 중 오류가 발생했습니다: " +
+              (renderErr && renderErr.message ? renderErr.message : String(renderErr))
           );
-        } finally {
-          if (state.activeAbortController === controller) {
-            state.activeAbortController = null;
-          }
         }
       }
 
@@ -1725,11 +2468,22 @@
           if (seq !== state.requestSeq) {
             return;
           }
+          let payload = null;
           try {
-            const payload = JSON.parse(event.data);
-            applyAnalysisResult(payload);
+            payload = JSON.parse(event.data);
           } catch (_err) {
             enterStage2ErrorState("PARSE_ERROR", "분석 결과 JSON을 파싱하는 중 오류가 발생했습니다.");
+            return;
+          }
+          try {
+            applyAnalysisResult(payload);
+          } catch (renderErr) {
+            console.error("[frontend] [Stage2RenderError]", renderErr);
+            enterStage2ErrorState(
+              "UI_RENDER_ERROR",
+              "분석 리포트를 화면에 렌더링하는 중 오류가 발생했습니다: " +
+                (renderErr && renderErr.message ? renderErr.message : String(renderErr))
+            );
           }
         });
 
@@ -1776,7 +2530,7 @@
           }
           enterStage2ErrorState(
             "SSE_CONNECTION_ERROR",
-            "실시간 분석 스트림(SSE) 연결이 예기치 않게 중단되었습니다. 상단 주가 차트는 그대로 유지되며 아래 버튼으로 AI 분석만 다시 시도할 수 있습니다."
+            "실시간 분석 스트림(SSE) 연결이 예기치 않게 중단되었습니다. 좌측 주가 차트와 정량 지표는 유지되며 아래 버튼으로 AI 분석만 다시 시도할 수 있습니다."
           );
         };
       }
@@ -1787,7 +2541,7 @@
       async function loadSystemMetrics() {
         el.metricsStatusBadge.textContent = "조회 중...";
         el.metricsContent.replaceChildren(
-          createElementWithText("p", "text-slate-400", "BigQuery 메트릭 집계 데이터를 불러오는 중입니다...")
+          createElementWithText("p", "text-muted", "BigQuery 메트릭 집계 데이터를 불러오는 중입니다...")
         );
 
         try {
@@ -1807,7 +2561,7 @@
             const msg = payload && payload.message ? payload.message : "메트릭 조회에 실패했습니다.";
             el.metricsStatusBadge.textContent = code;
             el.metricsContent.replaceChildren(
-              createElementWithText("p", "text-amber-300", "[" + code + "] " + msg)
+              createElementWithText("p", "text-amber-700 dark:text-amber-300", "[" + code + "] " + msg)
             );
             return;
           }
@@ -1819,12 +2573,12 @@
           grid.className = "grid grid-cols-1 md:grid-cols-3 gap-3";
 
           const jsonValidBox = document.createElement("div");
-          jsonValidBox.className = "rounded-lg border border-slate-800 bg-slate-950/70 p-3";
-          jsonValidBox.appendChild(createElementWithText("div", "text-slate-400", "JSON 파싱 성공률"));
+          jsonValidBox.className = "rounded-lg surface-subtle p-3";
+          jsonValidBox.appendChild(createElementWithText("div", "text-muted", "JSON 파싱 성공률"));
           jsonValidBox.appendChild(
             createElementWithText(
               "div",
-              "mt-1 text-base font-bold text-emerald-300 tabular-nums",
+              "mt-1 text-base font-bold tone-up tabular-nums",
               isValidNumber(payload.json_valid_rate)
                 ? (payload.json_valid_rate * 100).toFixed(2) + "%"
                 : MISSING_LABEL
@@ -1832,12 +2586,12 @@
           );
 
           const reinvestBox = document.createElement("div");
-          reinvestBox.className = "rounded-lg border border-slate-800 bg-slate-950/70 p-3";
-          reinvestBox.appendChild(createElementWithText("div", "text-slate-400", "동적 재조사 비율"));
+          reinvestBox.className = "rounded-lg surface-subtle p-3";
+          reinvestBox.appendChild(createElementWithText("div", "text-muted", "동적 재조사 비율"));
           reinvestBox.appendChild(
             createElementWithText(
               "div",
-              "mt-1 text-base font-bold text-sky-300 tabular-nums",
+              "mt-1 text-base font-bold tone-info tabular-nums",
               isValidNumber(payload.reinvestigation_rate)
                 ? (payload.reinvestigation_rate * 100).toFixed(2) + "%"
                 : MISSING_LABEL
@@ -1845,26 +2599,26 @@
           );
 
           const latencyBox = document.createElement("div");
-          latencyBox.className = "rounded-lg border border-slate-800 bg-slate-950/70 p-3";
-          latencyBox.appendChild(createElementWithText("div", "text-slate-400 mb-1", "모델별 평균 지연 시간"));
+          latencyBox.className = "rounded-lg surface-subtle p-3";
+          latencyBox.appendChild(createElementWithText("div", "text-muted mb-1", "모델별 평균 지연 시간"));
           const latencyMap =
             payload && payload.avg_latency_ms_by_model && typeof payload.avg_latency_ms_by_model === "object"
               ? payload.avg_latency_ms_by_model
               : {};
           const entries = Object.entries(latencyMap);
           if (entries.length === 0) {
-            latencyBox.appendChild(createElementWithText("div", "text-slate-500", "집계된 모델 로그 없음"));
+            latencyBox.appendChild(createElementWithText("div", "text-muted", "집계된 모델 로그 없음"));
           } else {
             const list = document.createElement("ul");
             list.className = "space-y-1";
             for (const [modelName, ms] of entries) {
               const li = document.createElement("li");
               li.className = "flex items-center justify-between gap-2 tabular-nums";
-              li.appendChild(createElementWithText("span", "font-mono text-slate-300", modelName));
+              li.appendChild(createElementWithText("span", "font-mono text-secondary", modelName));
               li.appendChild(
                 createElementWithText(
                   "span",
-                  "font-semibold text-white",
+                  "font-semibold text-primary",
                   isValidNumber(ms) ? Math.round(ms) + " ms" : MISSING_LABEL
                 )
               );
@@ -1882,7 +2636,7 @@
           el.metricsContent.replaceChildren(
             createElementWithText(
               "p",
-              "text-amber-300",
+              "text-amber-700 dark:text-amber-300",
               "메트릭 조회 중 네트워크 오류가 발생했습니다: " + (err && err.message ? err.message : String(err))
             )
           );
@@ -1892,22 +2646,36 @@
       // =========================================================================
       // User Event Handlers
       // =========================================================================
-      function triggerTickerSearch(rawValue) {
+      function triggerTickerSearch(rawValue, sourceInputEl) {
         const normalized = String(rawValue || "").trim().toUpperCase();
         if (!normalized) {
-          setValidationNotice("분석할 미국 주식 티커를 입력해 주세요 (예: NVDA, AAPL, TSLA).");
-          el.tickerInput.focus();
+          setValidationNotice("분석할 미국 주식 티커를 입력해 주세요 (예: NVDA, TSLA, AAPL).");
+          if (sourceInputEl) {
+            sourceInputEl.focus();
+          }
           return;
         }
         setValidationNotice("");
-        el.tickerInput.value = normalized;
+        el.headerTickerInput.value = normalized;
+        el.homeTickerInput.value = normalized;
         const seq = cancelActiveRequests();
+        if (normalized.includes("/") || normalized.includes("\\")) {
+          enterInvalidTickerState(
+            "유효하지 않은 티커 문자('/')가 포함되어 있습니다. 클래스주는 하이픈 형식(예: BRK-B)으로 입력해 주세요."
+          );
+          return;
+        }
         startStage1ChartFetch(normalized, seq);
       }
 
-      function handleSearchSubmit(event) {
+      function handleHomeSearchSubmit(event) {
         event.preventDefault();
-        triggerTickerSearch(el.tickerInput.value);
+        triggerTickerSearch(el.homeTickerInput.value, el.homeTickerInput);
+      }
+
+      function handleHeaderSearchSubmit(event) {
+        event.preventDefault();
+        triggerTickerSearch(el.headerTickerInput.value, el.headerTickerInput);
       }
 
       function handleRetryStage1() {
@@ -1922,27 +2690,43 @@
         }
         closeActiveEventSource();
         state.requestSeq += 1;
+        el.summaryStatusNote.textContent = "2단계 분석 재시도 중";
+        el.summaryLinesList.replaceChildren(
+          createElementWithText(
+            "li",
+            "text-muted",
+            "2단계 멀티 에이전트 팩트체크를 다시 요청하고 있습니다..."
+          )
+        );
         startStage2AnalysisStream(state.activeTicker, state.requestSeq);
       }
 
       function toggleMetricsPanel() {
         const willOpen = el.metricsPanel.classList.contains("hidden");
         el.metricsPanel.classList.toggle("hidden", !willOpen);
+        el.metricsToggleBtn.setAttribute("aria-expanded", willOpen ? "true" : "false");
         if (willOpen) {
           loadSystemMetrics();
         }
       }
 
       // Bind DOM Events
-      el.searchForm.addEventListener("submit", handleSearchSubmit);
+      el.brandHomeBtn.addEventListener("click", navigateToHome);
+      el.homeSearchForm.addEventListener("submit", handleHomeSearchSubmit);
+      el.headerSearchForm.addEventListener("submit", handleHeaderSearchSubmit);
       el.stage1RetryBtn.addEventListener("click", handleRetryStage1);
       el.stage2RetryBtn.addEventListener("click", handleRetryStage2Only);
       el.chartReset60dBtn.addEventListener("click", resetChartToRecent60Days);
+
+      el.themeToggleBtn.addEventListener("click", () => {
+        applyTheme(state.theme === "dark" ? "light" : "dark", true);
+      });
+
       el.metricsToggleBtn.addEventListener("click", toggleMetricsPanel);
-      el.metricsToggleBtnDesktop.addEventListener("click", toggleMetricsPanel);
       el.metricsRefreshBtn.addEventListener("click", loadSystemMetrics);
       el.metricsCloseBtn.addEventListener("click", () => {
         el.metricsPanel.classList.add("hidden");
+        el.metricsToggleBtn.setAttribute("aria-expanded", "false");
       });
 
       document.querySelectorAll(".quick-ticker-btn").forEach((btn) => {
@@ -1954,9 +2738,29 @@
         });
       });
 
+      document.querySelectorAll(".marker-filter-btn").forEach((btn) => {
+        btn.addEventListener("click", () => {
+          const key = btn.getAttribute("data-marker-filter");
+          if (key) {
+            toggleMarkerFilter(key);
+          }
+        });
+      });
+
+      document.querySelectorAll(".evidence-tab-btn").forEach((btn) => {
+        btn.addEventListener("click", () => {
+          const tabName = btn.getAttribute("data-evidence-tab");
+          if (tabName) {
+            setEvidenceTab(tabName);
+          }
+        });
+      });
+
       window.addEventListener("beforeunload", cancelActiveRequests);
 
-      // Initial render (STATE 1: INITIAL)
+      // Initialize Theme, Filter UI, Tabs & Initial View (STATE 1: INITIAL)
+      initTheme();
+      setEvidenceTab("ALL");
       syncVisibility();
     })();
   </script>
