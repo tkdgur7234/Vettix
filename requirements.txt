@@ -6,6 +6,6 @@ google-genai>=2.34,<3
 google-cloud-bigquery>=3.26,<4
 google-auth>=2,<3
 httpx[socks]>=0.27,<1
-yfinance>=0.2.50,<1
+yfinance>=1.8.0
 pandas>=2.2,<3
 tzdata

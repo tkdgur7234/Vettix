@@ -37,7 +37,7 @@ CATALYST_SYSTEM_INSTRUCTION = """당신은 미국 주식(NYSE/NASDAQ) 급등·�
 5. [100% 한국어 출력 강제] summary_lines, label, summary의 모든 문장은 반드시 자연스러운 한국어로만 작성하세요. 영문 문장이나 영문 기사 헤드라인을 그대로 복사해 넣지 마세요(기업명·티커·SEC 8-K·FDA 등 불가피한 고유명사/약어만 한국어 문장 내 허용).
 6. original_date는 미국 동부시간(ET) 기준 'YYYY-MM-DD' 형식으로 정확히 확인된 경우만 기입하고, 날짜가 불명확하면 반드시 null로 두세요(날짜를 추측하지 마세요).
 7. 정량 지표 중 '데이터 확인 불가'로 표시된 항목을 임의의 수치나 0으로 추정하지 마세요.
-8. summary_lines는 핵심만 2~3줄, catalysts는 중요도 순 최대 5건으로 간결하게 작성하세요."""
+8. [차트 기간 내 개별 날짜 분리 추출] 입력된 [차트 분석 기간] 내에서 날짜가 확인되는 OFFICIAL 및 ANALYST_MEDIA 이벤트는 하나의 포괄적 요약으로 2~3건만 뭉치지 말고, 서로 다른 날짜·이슈라면 개별 발생 날짜(original_date)와 출처(evidence_id)별로 분리해 최대 8건까지 추출하세요. summary_lines는 핵심만 2~3줄로 중복 없이 간결하게 작성하세요."""
 
 
 class CatalystLLMEvidence(BaseModel):
@@ -70,35 +70,66 @@ class CatalystLLMOutput(BaseModel):
     )
     catalysts: list[CatalystLLMEvidence] = Field(
         default_factory=list,
-        description="악재성 공시를 제외한 상승 재료 목록 (최대 5건)",
+        description="악재성 공시를 제외한 상승 재료 목록 (차트 기간 내 날짜별 분리 추출, 최대 8건)",
     )
 
 
 def build_catalyst_grounding_query(
     ticker: str,
     peak_date: str | None,
+    *,
+    chart_start_date: str | None = None,
+    chart_end_date: str | None = None,
+    inflection_dates: Sequence[str] | None = None,
     reinvestigation_question: str | None = None,
 ) -> str:
     """Pass 1 Google Search Grounding용 재료 탐색 질의를 생성한다."""
+    range_phrase = (
+        f"between {chart_start_date} and {chart_end_date}"
+        if chart_start_date and chart_end_date
+        else (f"around {peak_date}" if peak_date else "")
+    )
+
     if reinvestigation_question:
+        range_part = f" {range_phrase}" if range_phrase else ""
         return (
-            f"For US stock ticker {ticker} (NYSE/NASDAQ), investigate the following specific "
+            f"For US stock ticker {ticker} (NYSE/NASDAQ){range_part}, investigate the following specific "
             f"follow-up question using official press releases, SEC filings (8-K, 10-Q, 10-K), "
-            f"earnings announcements, and reputable financial news with exact publication dates (ET): "
+            f"earnings announcements, and reputable financial news with exact publication dates (ET, YYYY-MM-DD): "
             f"{reinvestigation_question}"
         )
 
-    peak_clause = (
-        f" especially around {peak_date} and the most recent 60 trading days"
-        if peak_date
+    cleaned_inflections = [d.strip() for d in (inflection_dates or []) if d and d.strip()]
+    if cleaned_inflections:
+        inflection_csv = ", ".join(cleaned_inflections)
+        peak_extra = (
+            f" (and peak close date {peak_date})"
+            if peak_date and peak_date not in cleaned_inflections
+            else ""
+        )
+        priority_sentence = (
+            f"Prioritize events and announcements around key price/volume inflection dates "
+            f"({inflection_csv}){peak_extra}. "
+        )
+    elif peak_date:
+        priority_sentence = f"Pay special attention to events around {peak_date}. "
+    else:
+        priority_sentence = ""
+
+    window_scope = (
+        f" occurring within {chart_start_date} to {chart_end_date}"
+        if chart_start_date and chart_end_date
         else ""
     )
+    range_part = f" {range_phrase}" if range_phrase else ""
+
     return (
-        f"Find the most important recent positive price catalysts for US stock ticker {ticker}{peak_clause}. "
-        f"Prioritize official company press releases, SEC filings (8-K, 10-Q, 10-K), quarterly earnings "
-        f"releases, product/contract/FDA announcements, and major analyst or financial media reports. "
+        f"Find the most important positive price catalysts for US stock ticker {ticker}{range_part}. "
+        f"{priority_sentence}"
+        f"Focus on official company press releases, SEC filings (8-K, 10-Q, 10-K), quarterly earnings "
+        f"releases, product/contract/FDA announcements, and major analyst or financial media reports{window_scope}. "
         f"Exclude lawsuits, executive resignations, regulatory probes, and dilution events. "
-        f"Include exact announcement dates in US Eastern Time."
+        f"List each distinct event separately with its exact announcement date in US Eastern Time (YYYY-MM-DD)."
     )
 
 
@@ -107,12 +138,18 @@ async def run_catalyst_pass1_grounding(
     ticker: str,
     peak_date: str | None,
     settings: Settings,
+    chart_start_date: str | None = None,
+    chart_end_date: str | None = None,
+    inflection_dates: Sequence[str] | None = None,
     reinvestigation_question: str | None = None,
 ) -> GroundingResult:
     """Pass 1: GEMINI_FLASH_MODEL로 Google Search Grounding을 비동기 격리·429 백오프 실행한다."""
     query = build_catalyst_grounding_query(
         ticker=ticker,
         peak_date=peak_date,
+        chart_start_date=chart_start_date,
+        chart_end_date=chart_end_date,
+        inflection_dates=inflection_dates,
         reinvestigation_question=reinvestigation_question,
     )
     op_name = (
@@ -139,6 +176,9 @@ async def run_catalyst_pass2_structure(
     quant_snapshot: QuantSnapshot,
     catalog: EvidenceCatalog,
     grounding_summaries: Sequence[str],
+    chart_start_date: str | None = None,
+    chart_end_date: str | None = None,
+    inflection_dates: Sequence[str] | None = None,
     reinvestigation_question: str | None = None,
 ) -> StructuredCallResult[CatalystLLMOutput]:
     """Pass 2: 수집된 근거 목록(evidence_id)과 축약된 검색 요약을 기반으로 Structured Output을 생성한다."""
@@ -152,16 +192,30 @@ async def run_catalyst_pass2_structure(
         if reinvestigation_question
         else ""
     )
+    cleaned_inflections = [d.strip() for d in (inflection_dates or []) if d and d.strip()]
+    window_lines: list[str] = []
+    if chart_start_date and chart_end_date:
+        window_lines.append(f"- 차트 기간(ET): {chart_start_date} ~ {chart_end_date}")
+    if cleaned_inflections:
+        window_lines.append(f"- 주요 가격·거래량 변곡점 날짜(ET): {', '.join(cleaned_inflections)}")
+    window_block = (
+        "\n[차트 분석 기간 및 변곡점]\n" + "\n".join(window_lines) + "\n"
+        if window_lines
+        else ""
+    )
 
     prompt = (
-        f"[분석 대상 티커]\n{ticker}\n\n"
+        f"[분석 대상 티커]\n{ticker}\n"
+        f"{window_block}\n"
         f"[정량 스냅샷 (결측 항목은 '데이터 확인 불가')]\n{quant_json}\n"
         f"{reinvestigation_block}\n"
         f"[Pass 1 웹 검색 요약]\n{summaries_text}\n\n"
         f"[수집된 근거 목록 — 아래 evidence_id(G-* / N-*)만 인용 가능]\n"
         f"{catalog.format_for_prompt(max_items=20)}\n\n"
         "위 근거 목록과 검색 요약만을 바탕으로 CatalystLLMOutput JSON을 생성하세요. "
-        "summary_lines(최대 3줄), label, summary는 모두 반드시 한국어로만 작성하고, "
+        "차트 분석 기간 내 날짜가 확인되는 OFFICIAL 및 ANALYST_MEDIA 이벤트는 과도하게 2~3건으로 합치지 말고 "
+        "개별 날짜(original_date)와 출처(evidence_id)별로 분리해 추출하세요(최대 8건). "
+        "summary_lines(최대 3줄, 중복 금지), label, summary는 모두 반드시 한국어로만 작성하고, "
         "CEO 사임·소송·규제 조사·유상증자 등 악재성 공시는 제외하세요. "
         "확인된 상승 재료가 없으면 catalysts를 빈 배열로 반환하세요."
     )

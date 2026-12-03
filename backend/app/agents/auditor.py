@@ -11,7 +11,7 @@ from __future__ import annotations
 
 import json
 import logging
-from collections.abc import Mapping
+from collections.abc import Mapping, Sequence
 from dataclasses import dataclass
 from typing import Literal
 
@@ -39,7 +39,7 @@ from backend.app.services.grounding import search_with_grounding
 
 logger = logging.getLogger(__name__)
 
-AUDITOR_THINKING_BUDGET = 512
+AUDITOR_THINKING_LEVEL = "LOW"
 
 AUDITOR_SYSTEM_INSTRUCTION = """당신은 미국 주식(NYSE/NASDAQ)의 재료 진위 여부와 재무·오버행 리스크를 감사하는 보수적 리스크 감사관(Risk & Fact Auditor)입니다.
 반드시 아래 규칙을 엄격히 준수하세요:
@@ -103,14 +103,43 @@ class EvidenceVerificationSummary:
     core_catalyst_url_failed: bool
 
 
-def build_risk_grounding_query(ticker: str, peak_date: str | None) -> str:
+def build_risk_grounding_query(
+    ticker: str,
+    peak_date: str | None,
+    *,
+    chart_start_date: str | None = None,
+    chart_end_date: str | None = None,
+    inflection_dates: Sequence[str] | None = None,
+) -> str:
     """Pass 1 악재·오버행 전용 Google Search Grounding 질의를 생성한다."""
-    date_hint = f" around {peak_date} or recent months" if peak_date else " in recent months"
+    range_phrase = (
+        f" between {chart_start_date} and {chart_end_date}"
+        if chart_start_date and chart_end_date
+        else (f" around {peak_date}" if peak_date else "")
+    )
+    cleaned_inflections = [d.strip() for d in (inflection_dates or []) if d and d.strip()]
+    if cleaned_inflections:
+        inflection_csv = ", ".join(cleaned_inflections)
+        peak_extra = (
+            f" (and peak close date {peak_date})"
+            if peak_date and peak_date not in cleaned_inflections
+            else ""
+        )
+        priority_sentence = (
+            f" Prioritize risk events around key price/volume inflection dates "
+            f"({inflection_csv}){peak_extra}."
+        )
+    elif peak_date:
+        priority_sentence = f" Pay special attention to risk events around {peak_date}."
+    else:
+        priority_sentence = ""
+
     return (
         f"Search for negative risks, overhang, dilution, S-3 shelf registration, ATM equity offering, "
         f"convertible notes, warrants, reverse stock split, SEC investigation, shareholder lawsuit, "
-        f"executive resignation, export restrictions, or earnings miss for US stock ticker {ticker}{date_hint}. "
-        f"Include exact dates in US Eastern Time if confirmed."
+        f"executive resignation, export restrictions, or earnings miss for US stock ticker {ticker}{range_phrase}."
+        f"{priority_sentence} "
+        f"Include exact dates in US Eastern Time (YYYY-MM-DD) for each event if confirmed."
     )
 
 
@@ -119,9 +148,18 @@ async def run_auditor_pass1_grounding(
     ticker: str,
     peak_date: str | None,
     settings: Settings,
+    chart_start_date: str | None = None,
+    chart_end_date: str | None = None,
+    inflection_dates: Sequence[str] | None = None,
 ) -> GroundingResult:
     """Pass 1: GEMINI_FLASH_MODEL로 악재·오버행 전용 Grounding을 비동기 격리·429 백오프 실행한다."""
-    query = build_risk_grounding_query(ticker=ticker, peak_date=peak_date)
+    query = build_risk_grounding_query(
+        ticker=ticker,
+        peak_date=peak_date,
+        chart_start_date=chart_start_date,
+        chart_end_date=chart_end_date,
+        inflection_dates=inflection_dates,
+    )
     return await run_with_rate_limit_backoff(
         search_with_grounding,
         query,
@@ -203,7 +241,7 @@ async def run_auditor_pass2_structure(
         ticker=ticker,
         system_instruction=AUDITOR_SYSTEM_INSTRUCTION,
         max_retries=1,
-        thinking_budget=AUDITOR_THINKING_BUDGET,
+        thinking_level=AUDITOR_THINKING_LEVEL,
     )
 
 

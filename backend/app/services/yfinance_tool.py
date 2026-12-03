@@ -9,8 +9,11 @@ from __future__ import annotations
 import logging
 import math
 import re
+import threading
+import time
 from bisect import bisect_left
 from collections.abc import Sequence
+from dataclasses import dataclass
 from datetime import date, datetime, timezone
 from typing import Any
 from zoneinfo import ZoneInfo
@@ -35,7 +38,27 @@ logger = logging.getLogger(__name__)
 ET_ZONE = ZoneInfo("America/New_York")
 MIN_TRADING_DAYS = 20
 TARGET_TRADING_DAYS = 60
+CHART_HISTORY_PERIOD = "2y"
+CHART_CACHE_TTL_SEC = 60.0
+CHART_CACHE_MAX_SIZE = 64
 NON_TRADING_NOTE = "주말/비거래일 발생 → 직후 거래일 표기"
+
+_CHART_CACHE_LOCK = threading.Lock()
+_CHART_CACHE: dict[str, tuple[float, ChartResponse]] = {}
+
+INFLECTION_MIN_ABS_RETURN_PCT = 3.5
+INFLECTION_MIN_VOLUME_RATIO = 1.8
+INFLECTION_MAX_DATES = 3
+INFLECTION_MIN_PRIOR_DAYS_FOR_VOLUME = 5
+
+
+@dataclass(frozen=True)
+class ChartWindowContext:
+    """60거래일 차트 기간 및 주요 변곡점 날짜 컨텍스트 (내부 파이프라인 전용)."""
+
+    chart_start_date: str | None
+    chart_end_date: str | None
+    inflection_dates: list[str]
 
 ALLOWED_QUOTE_TYPES: frozenset[str] = frozenset({"EQUITY"})
 ALLOWED_US_EXCHANGES: frozenset[str] = frozenset(
@@ -193,7 +216,7 @@ def validate_us_equity_and_fetch_history(
                 raise DataFetchError(f"yfinance 네트워크 조회 실패({ticker}): {exc}") from exc
 
     try:
-        history_df = ticker_obj.history(period="6mo", interval="1d", auto_adjust=False)
+        history_df = ticker_obj.history(period=CHART_HISTORY_PERIOD, interval="1d", auto_adjust=False)
     except Exception as exc:
         logger.error(format_log_error("yfinance_tool", exc, f"{ticker} 일봉 history 조회 실패: {exc}"))
         if _is_network_exception(exc):
@@ -244,8 +267,8 @@ def validate_us_equity_and_fetch_history(
         logger.warning(format_log_error("yfinance_tool", "InvalidTickerError", msg))
         raise InvalidTickerError(msg, ticker=ticker)
 
-    sliced_df = clean_df.tail(target_trading_days)
-    return ticker_obj, sliced_df, info
+    # 차트 축소(zoom-out) 시 이전 날짜까지 탐색할 수 있도록 수집된 전체 일봉(최대 2년)을 반환한다.
+    return ticker_obj, clean_df, info
 
 
 def _extract_ohlcv(history_df: pd.DataFrame) -> list[OHLCVBar]:
@@ -305,7 +328,8 @@ def _extract_quant_snapshot(
 
     peak_date: str | None = None
     if ohlcv:
-        peak_bar = max(ohlcv, key=lambda b: b.close)
+        recent_ohlcv = ohlcv[-TARGET_TRADING_DAYS:]
+        peak_bar = max(recent_ohlcv, key=lambda b: b.close)
         peak_date = peak_bar.time
 
     market_cap = _safe_float(info.get("marketCap"))
@@ -433,9 +457,41 @@ def _extract_ticker_news(
     return items
 
 
-def fetch_chart_data(raw_ticker: str) -> ChartResponse:
-    """Step 0 Gatekeeper 및 Step 1 정량·뉴스 수집 통합 진입점."""
+def _get_cached_chart_response(ticker: str) -> ChartResponse | None:
+    """60초 TTL 인메모리 캐시에서 최신 차트 응답을 조회한다(Stage 1 -> Stage 2 중복 호출 방지)."""
+    now = time.monotonic()
+    with _CHART_CACHE_LOCK:
+        entry = _CHART_CACHE.get(ticker)
+        if entry is None:
+            return None
+        cached_at, response = entry
+        if (now - cached_at) > CHART_CACHE_TTL_SEC:
+            _CHART_CACHE.pop(ticker, None)
+            return None
+        return response.model_copy(deep=True)
+
+
+def _set_cached_chart_response(ticker: str, response: ChartResponse) -> None:
+    """성공한 ChartResponse만 60초 TTL 캐시에 저장한다(에러는 캐싱하지 않음)."""
+    now = time.monotonic()
+    with _CHART_CACHE_LOCK:
+        expired = [k for k, (ts, _) in _CHART_CACHE.items() if (now - ts) > CHART_CACHE_TTL_SEC]
+        for k in expired:
+            _CHART_CACHE.pop(k, None)
+        if len(_CHART_CACHE) >= CHART_CACHE_MAX_SIZE and ticker not in _CHART_CACHE:
+            oldest_key = min(_CHART_CACHE.items(), key=lambda item: item[1][0])[0]
+            _CHART_CACHE.pop(oldest_key, None)
+        _CHART_CACHE[ticker] = (now, response.model_copy(deep=True))
+
+
+def fetch_chart_data(raw_ticker: str, *, use_cache: bool = True) -> ChartResponse:
+    """Step 0 Gatekeeper 및 Step 1 정량·뉴스 수집 통합 진입점 (60초 TTL 캐시 지원)."""
     ticker = normalize_and_prevalidate_ticker(raw_ticker)
+    if use_cache:
+        cached = _get_cached_chart_response(ticker)
+        if cached is not None:
+            return cached
+
     ticker_obj, history_df, info = validate_us_equity_and_fetch_history(ticker)
     ohlcv = _extract_ohlcv(history_df)
     if len(ohlcv) < MIN_TRADING_DAYS:
@@ -445,11 +501,94 @@ def fetch_chart_data(raw_ticker: str) -> ChartResponse:
 
     quant_snapshot = _extract_quant_snapshot(ticker_obj, info, ohlcv)
     ticker_news = _extract_ticker_news(ticker_obj)
-    return ChartResponse(
+    response = ChartResponse(
         ticker=ticker,
         ohlcv=ohlcv,
         quant_snapshot=quant_snapshot,
         ticker_news=ticker_news,
+    )
+    if use_cache:
+        _set_cached_chart_response(ticker, response)
+    return response
+
+
+def extract_chart_window_context(
+    ohlcv: Sequence[OHLCVBar],
+    *,
+    analysis_trading_days: int = TARGET_TRADING_DAYS,
+    min_abs_return_pct: float = INFLECTION_MIN_ABS_RETURN_PCT,
+    min_volume_ratio: float = INFLECTION_MIN_VOLUME_RATIO,
+    max_dates: int = INFLECTION_MAX_DATES,
+) -> ChartWindowContext:
+    """최근 60거래일 OHLCV에서 AI 분석 시작/종료일 및 주요 변곡점 날짜(최대 3개)를 추출한다.
+
+    - 차트 축소 표시를 위해 ohlcv에 2년치 일봉이 들어 있어도, AI 검색 기간과 변곡점은
+      최근 analysis_trading_days(기본 60거래일) 구간을 기준으로 계산한다.
+    - 일간 등락률 절대값(|%|) >= min_abs_return_pct (기본 3.5%) 또는
+      직전 최대 20거래일(최소 5거래일 확보 시) 평균 대비 거래량 배수 >= min_volume_ratio (기본 1.8x)
+      조건 중 하나 이상을 충족하는 거래일만 변곡점 후보로 선별한다.
+    - 유의미한 변동이 없는 횡보 구간이면 inflection_dates는 빈 리스트([])를 반환한다.
+    """
+    if not ohlcv:
+        return ChartWindowContext(chart_start_date=None, chart_end_date=None, inflection_dates=[])
+
+    all_sorted = sorted(ohlcv, key=lambda b: b.time)
+    sorted_bars = all_sorted[-analysis_trading_days:] if analysis_trading_days > 0 else all_sorted
+    chart_start_date = sorted_bars[0].time
+    chart_end_date = sorted_bars[-1].time
+
+    if len(sorted_bars) < 2 or max_dates <= 0:
+        return ChartWindowContext(
+            chart_start_date=chart_start_date,
+            chart_end_date=chart_end_date,
+            inflection_dates=[],
+        )
+
+    candidates: list[tuple[float, str]] = []
+    for idx in range(1, len(sorted_bars)):
+        curr = sorted_bars[idx]
+        prev = sorted_bars[idx - 1]
+
+        abs_return_pct: float | None = None
+        if prev.close > 0:
+            abs_return_pct = abs((curr.close - prev.close) / prev.close) * 100.0
+
+        vol_ratio: float | None = None
+        if idx >= INFLECTION_MIN_PRIOR_DAYS_FOR_VOLUME:
+            prior_bars = sorted_bars[max(0, idx - 20) : idx]
+            prior_vols = [b.volume for b in prior_bars if b.volume >= 0]
+            if prior_vols:
+                avg_vol = sum(prior_vols) / len(prior_vols)
+                if avg_vol > 0:
+                    vol_ratio = curr.volume / avg_vol
+
+        meets_return = abs_return_pct is not None and abs_return_pct >= min_abs_return_pct
+        meets_volume = vol_ratio is not None and vol_ratio >= min_volume_ratio
+        if not (meets_return or meets_volume):
+            continue
+
+        score = (
+            (abs_return_pct / min_abs_return_pct) if abs_return_pct is not None and min_abs_return_pct > 0 else 0.0
+        ) + (
+            (vol_ratio / min_volume_ratio) if vol_ratio is not None and min_volume_ratio > 0 else 0.0
+        )
+        candidates.append((score, curr.time))
+
+    if not candidates:
+        return ChartWindowContext(
+            chart_start_date=chart_start_date,
+            chart_end_date=chart_end_date,
+            inflection_dates=[],
+        )
+
+    top_dates = sorted(
+        date_str
+        for _score, date_str in sorted(candidates, key=lambda item: (-item[0], item[1]))[:max_dates]
+    )
+    return ChartWindowContext(
+        chart_start_date=chart_start_date,
+        chart_end_date=chart_end_date,
+        inflection_dates=top_dates,
     )
 
 

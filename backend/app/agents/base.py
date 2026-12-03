@@ -258,6 +258,37 @@ def _extract_token_count(response: Any) -> int | None:
     return int(total) if isinstance(total, int) else None
 
 
+def _extract_thoughts_token_count(response: Any) -> int | None:
+    usage = getattr(response, "usage_metadata", None)
+    if usage is None:
+        return None
+    thoughts = getattr(usage, "thoughts_token_count", None)
+    return int(thoughts) if isinstance(thoughts, int) else None
+
+
+def _build_thinking_config(
+    *,
+    thinking_budget: int | None,
+    thinking_level: str | None,
+) -> Any | None:
+    """SDK 지원 여부에 따라 ThinkingConfig(thinking_level 우선, 없으면 thinking_budget)를 생성한다."""
+    if not hasattr(types, "ThinkingConfig"):
+        return None
+    if thinking_level is not None and hasattr(types, "ThinkingLevel"):
+        level_enum = getattr(types.ThinkingLevel, thinking_level.strip().upper(), None)
+        if level_enum is not None:
+            return types.ThinkingConfig(
+                thinking_level=level_enum,
+                include_thoughts=False,
+            )
+    if thinking_budget is not None:
+        return types.ThinkingConfig(
+            thinking_budget=thinking_budget,
+            include_thoughts=False,
+        )
+    return None
+
+
 class GeminiAgentClient:
     """google-genai Developer API Key 기반 2-Pass Structured Output 래퍼."""
 
@@ -321,17 +352,23 @@ class GeminiAgentClient:
         system_instruction: str | None = None,
         max_retries: int = 1,
         thinking_budget: int | None = None,
+        thinking_level: str | None = None,
     ) -> StructuredCallResult[T]:
         """검색 도구 없이 response_schema 기반 Structured Output을 비동기 호출한다.
 
-        - thinking_budget이 지정되면 ThinkingConfig를 적용하고, 모델 비호환 시 기본 설정으로 폴백한다.
+        - thinking_level 또는 thinking_budget이 지정되면 ThinkingConfig를 적용하고,
+          모델 비호환 시 기본 설정으로 폴백한다.
         - 429/503 일시 오류 시 지수 백오프 재시도를 수행한다.
         - ValidationError 또는 JSONDecodeError 발생 시 agent_logs에 json_valid=False를 기록하고
           최대 max_retries(기본 1회) 재호출한다.
         """
         current_prompt = prompt
         last_error: Exception | None = None
-        use_thinking_config = thinking_budget is not None and hasattr(types, "ThinkingConfig")
+        thinking_cfg = _build_thinking_config(
+            thinking_budget=thinking_budget,
+            thinking_level=thinking_level,
+        )
+        use_thinking_config = thinking_cfg is not None
 
         for attempt in range(max_retries + 1):
             config_kwargs: dict[str, Any] = {
@@ -340,11 +377,8 @@ class GeminiAgentClient:
             }
             if system_instruction:
                 config_kwargs["system_instruction"] = system_instruction
-            if use_thinking_config and thinking_budget is not None:
-                config_kwargs["thinking_config"] = types.ThinkingConfig(
-                    thinking_budget=thinking_budget,
-                    include_thoughts=False,
-                )
+            if use_thinking_config and thinking_cfg is not None:
+                config_kwargs["thinking_config"] = thinking_cfg
 
             started = time.perf_counter()
             try:
@@ -362,7 +396,8 @@ class GeminiAgentClient:
                         format_log_error(
                             "base",
                             "ThinkingConfigFallback",
-                            f"agent={agent_name} model={model} thinking_budget={thinking_budget} "
+                            f"agent={agent_name} model={model} thinking_level={thinking_level} "
+                            f"thinking_budget={thinking_budget} "
                             f"비호환 감지 — 기본 설정으로 폴백 ({type(exc).__name__}: {exc})",
                         )
                     )
@@ -420,6 +455,15 @@ class GeminiAgentClient:
 
             latency_ms = int((time.perf_counter() - started) * 1000)
             token_count = _extract_token_count(response)
+            thoughts_tokens = _extract_thoughts_token_count(response)
+            logger.info(
+                "[base] [Metrics] [agent=%s model=%s latency_ms=%d total_tokens=%s thoughts_tokens=%s]",
+                agent_name,
+                model,
+                latency_ms,
+                token_count,
+                thoughts_tokens,
+            )
             raw_text = (getattr(response, "text", None) or "").strip()
 
             try:

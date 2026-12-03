@@ -294,7 +294,16 @@
         <!-- TradingView Lightweight Charts Container -->
         <div class="space-y-2">
           <div class="flex flex-wrap items-center justify-between gap-2 text-xs text-slate-400">
-            <span id="chart-subtitle">일간 캔들스틱 &amp; 거래량 (미국 동부시간 ET 기준)</span>
+            <div class="flex flex-wrap items-center gap-2">
+              <span id="chart-subtitle">일간 캔들스틱 &amp; 거래량 (미국 동부시간 ET 기준 · 휠/드래그로 이전 날짜 축소·이동 가능)</span>
+              <button
+                id="chart-reset-60d-btn"
+                type="button"
+                class="px-2 py-0.5 rounded bg-slate-800 hover:bg-slate-700 border border-slate-700 text-[11px] font-medium text-slate-200 transition"
+              >
+                최근 60거래일 보기
+              </button>
+            </div>
             <span id="chart-marker-hint">분석 완료 후 차트 마커를 클릭하면 하단 해당 이벤트 상세 카드로 이동합니다.</span>
           </div>
           <div class="relative rounded-xl border border-slate-800 bg-slate-950 overflow-hidden">
@@ -535,6 +544,7 @@
         candlestickSeries: null,
         volumeSeries: null,
         chartResizeObserver: null,
+        candleCount: 0,
         eventsById: new Map(),
         eventsBySnappedDate: new Map(),
         highlightTimer: null,
@@ -577,6 +587,7 @@
         chartContainer: document.getElementById("chart-container"),
         chartFallbackNotice: document.getElementById("chart-fallback-notice"),
         chartMarkerHint: document.getElementById("chart-marker-hint"),
+        chartReset60dBtn: document.getElementById("chart-reset-60d-btn"),
 
         analysisStateLoading: document.getElementById("analysis-state-loading"),
         sseLiveMessage: document.getElementById("sse-live-message"),
@@ -939,6 +950,8 @@
           timeScale: {
             borderColor: "#334155",
             timeVisible: false,
+            rightOffset: 3,
+            minBarSpacing: 1,
           },
         });
 
@@ -1004,7 +1017,11 @@
 
         candlestickSeries.setData(candleData);
         volumeSeries.setData(volumeData);
-        chart.timeScale().fitContent();
+        state.candleCount = candleData.length;
+        state.chart = chart;
+        state.candlestickSeries = candlestickSeries;
+        state.volumeSeries = volumeSeries;
+        resetChartToRecent60Days();
 
         chart.subscribeClick(handleChartClick);
 
@@ -1020,10 +1037,21 @@
           observer.observe(el.chartContainer);
           state.chartResizeObserver = observer;
         }
+      }
 
-        state.chart = chart;
-        state.candlestickSeries = candlestickSeries;
-        state.volumeSeries = volumeSeries;
+      function resetChartToRecent60Days() {
+        if (!state.chart) {
+          return;
+        }
+        const total = state.candleCount;
+        if (total > 60) {
+          state.chart.timeScale().setVisibleLogicalRange({
+            from: total - 60,
+            to: total - 1,
+          });
+        } else {
+          state.chart.timeScale().fitContent();
+        }
       }
 
       // =========================================================================
@@ -1909,6 +1937,7 @@
       el.searchForm.addEventListener("submit", handleSearchSubmit);
       el.stage1RetryBtn.addEventListener("click", handleRetryStage1);
       el.stage2RetryBtn.addEventListener("click", handleRetryStage2Only);
+      el.chartReset60dBtn.addEventListener("click", resetChartToRecent60Days);
       el.metricsToggleBtn.addEventListener("click", toggleMetricsPanel);
       el.metricsToggleBtnDesktop.addEventListener("click", toggleMetricsPanel);
       el.metricsRefreshBtn.addEventListener("click", loadSystemMetrics);

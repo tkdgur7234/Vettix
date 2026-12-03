@@ -46,6 +46,7 @@ from backend.app.schemas import (
     UnmappedEvidence,
 )
 from backend.app.services.yfinance_tool import (
+    extract_chart_window_context,
     fetch_chart_data,
     snap_events_to_trading_days,
 )
@@ -57,6 +58,63 @@ MAX_REINVESTIGATIONS = 1
 MAX_SUMMARY_LINES = 3
 
 KOREAN_CHAR_RE = re.compile(r"[가-힣]")
+SUMMARY_TOKEN_RE = re.compile(r"[가-힣]{2,}|[A-Za-z0-9]+(?:[.,][A-Za-z0-9]+)*")
+SUMMARY_STOPWORDS: frozenset[str] = frozenset(
+    {
+        "기록하며",
+        "발표했습니다",
+        "확인되었습니다",
+        "진행",
+        "중입니다",
+        "관련",
+        "관련하여",
+        "바탕으로",
+        "대비",
+        "기준",
+        "규모의",
+        "통해",
+        "따른",
+        "있는",
+        "있으며",
+        "있습니다",
+        "대한",
+        "에서",
+        "으로",
+        "하며",
+        "공식적인",
+        "재료가",
+    }
+)
+KOREAN_PARTICLE_SUFFIXES: tuple[str, ...] = (
+    "에서는",
+    "으로는",
+    "이라는",
+    "에서도",
+    "으로",
+    "에서",
+    "에게",
+    "까지",
+    "부터",
+    "보다",
+    "처럼",
+    "에는",
+    "에도",
+    "과의",
+    "와의",
+    "은",
+    "는",
+    "이",
+    "가",
+    "을",
+    "를",
+    "의",
+    "에",
+    "와",
+    "과",
+    "로",
+    "도",
+    "만",
+)
 EVENT_TYPE_PRIORITY: dict[EventType, int] = {
     "OFFICIAL_RISK": 4,
     "OFFICIAL": 3,
@@ -76,6 +134,10 @@ class AnalysisRunSummary:
     rejected_evidence_ids: list[str]
     bq_saved: bool
     stage_timings_ms: dict[str, int] = field(default_factory=dict)
+    ticker_news_count: int = 0
+    chart_start_date: str | None = None
+    chart_end_date: str | None = None
+    inflection_dates: list[str] = field(default_factory=list)
 
 
 def format_sse_frame(event: str, data: dict[str, Any]) -> str:
@@ -99,15 +161,70 @@ def _contains_korean(text: str) -> bool:
     return bool(KOREAN_CHAR_RE.search(text))
 
 
+def _strip_korean_particle(token: str) -> str:
+    for suffix in KOREAN_PARTICLE_SUFFIXES:
+        if len(token) > len(suffix) + 1 and token.endswith(suffix):
+            return token[: -len(suffix)]
+    return token
+
+
+def _extract_summary_tokens(text: str) -> set[str]:
+    tokens: set[str] = set()
+    for raw in SUMMARY_TOKEN_RE.findall(text):
+        cleaned = raw.lower().replace(",", "")
+        if cleaned in SUMMARY_STOPWORDS:
+            continue
+        stemmed = _strip_korean_particle(cleaned)
+        if len(stemmed) >= 2 and stemmed not in SUMMARY_STOPWORDS:
+            tokens.add(stemmed)
+    return tokens
+
+
+def _extract_char_bigrams(text: str) -> set[str]:
+    compact = re.sub(r"[^가-힣a-zA-Z0-9]", "", text).lower()
+    if len(compact) < 2:
+        return set()
+    return {compact[i : i + 2] for i in range(len(compact) - 1)}
+
+
+def _is_semantically_redundant(candidate: str, existing_lines: Sequence[str]) -> bool:
+    """기존 채택 요약 문장과 핵심 명사·수치·문자 n-gram이 과도하게 겹치는지 판별한다."""
+    cand_norm = re.sub(r"\s+", "", candidate).lower()
+    cand_tokens = _extract_summary_tokens(candidate)
+    cand_bigrams = _extract_char_bigrams(candidate)
+
+    for existing in existing_lines:
+        exist_norm = re.sub(r"\s+", "", existing).lower()
+        if cand_norm == exist_norm or cand_norm in exist_norm or exist_norm in cand_norm:
+            return True
+
+        exist_tokens = _extract_summary_tokens(existing)
+        if cand_tokens and exist_tokens:
+            min_tok = min(len(cand_tokens), len(exist_tokens))
+            if min_tok >= 2:
+                shared = cand_tokens & exist_tokens
+                if (len(shared) / min_tok) >= 0.45:
+                    return True
+
+        exist_bigrams = _extract_char_bigrams(existing)
+        if cand_bigrams and exist_bigrams:
+            min_bg = min(len(cand_bigrams), len(exist_bigrams))
+            if min_bg >= 6:
+                shared_bg = cand_bigrams & exist_bigrams
+                if (len(shared_bg) / min_bg) >= 0.50:
+                    return True
+
+    return False
+
+
 def _should_trigger_reinvestigation(
-    audit_output: AuditLLMOutput,
+    _audit_output: AuditLLMOutput,
     verification: EvidenceVerificationSummary,
 ) -> bool:
-    """Step 4 Gate: 공식 근거 부재, 핵심 호재 URL 검증 실패 또는 Auditor 재조사 요청 시 True."""
+    """Step 4 Gate (PRD.md 기준): 공식 근거(OFFICIAL) 부재 또는 핵심 호재 URL 검증 실패 시에만 재조사."""
     return (
         (not verification.has_verified_official_catalyst)
         or verification.core_catalyst_url_failed
-        or audit_output.needs_reinvestigation
     )
 
 
@@ -291,6 +408,8 @@ def _merge_summary_lines(
     for line in korean_candidates:
         if len(merged) >= MAX_SUMMARY_LINES:
             break
+        if _is_semantically_redundant(line, merged):
+            continue
         merged.append(line)
 
     # 한국어 문장이 하나도 없는 극단적 예외 시에만 폴백 채택
@@ -298,6 +417,8 @@ def _merge_summary_lines(
         for line in fallback_candidates:
             if len(merged) >= MAX_SUMMARY_LINES:
                 break
+            if _is_semantically_redundant(line, merged):
+                continue
             merged.append(line)
 
     return merged[:MAX_SUMMARY_LINES]
@@ -331,6 +452,7 @@ async def analyze_ticker_stream(
     catalog = EvidenceCatalog()
     bq_saved = False
     stage_timings_ms: dict[str, int] = {}
+    bg_log_tasks: list[asyncio.Task[None]] = []
 
     try:
         cfg = settings or get_settings()
@@ -351,6 +473,11 @@ async def analyze_ticker_stream(
 
         ticker = chart.ticker
         peak_date = chart.quant_snapshot.peak_date
+        window_ctx = extract_chart_window_context(chart.ohlcv)
+        chart_start_date = window_ctx.chart_start_date
+        chart_end_date = window_ctx.chart_end_date
+        inflection_dates = window_ctx.inflection_dates
+        ticker_news_count = len(chart.ticker_news)
 
         if chart.ticker_news:
             catalog.add_ticker_news(chart.ticker_news)
@@ -374,35 +501,47 @@ async def analyze_ticker_stream(
                 ticker=ticker,
                 peak_date=peak_date,
                 settings=cfg,
+                chart_start_date=chart_start_date,
+                chart_end_date=chart_end_date,
+                inflection_dates=inflection_dates,
             ),
             run_auditor_pass1_grounding(
                 ticker=ticker,
                 peak_date=peak_date,
                 settings=cfg,
+                chart_start_date=chart_start_date,
+                chart_end_date=chart_end_date,
+                inflection_dates=inflection_dates,
             ),
         )
         stage_timings_ms["pass1_parallel_ms"] = int((time.perf_counter() - t_p1) * 1000)
         stage_timings_ms["catalyst_grounding_ms"] = catalyst_grounding.latency_ms
         stage_timings_ms["auditor_grounding_ms"] = risk_grounding.latency_ms
 
-        # 결정론적 순서로 EvidenceCatalog 등록 후 grounding 로그 병렬 기록
+        # 결정론적 순서로 EvidenceCatalog 등록 후 grounding 로그는 Pass 2와 겹쳐 비동기 백그라운드 적재
         catalog.add_grounding_chunks(catalyst_grounding.chunks)
         catalog.add_grounding_chunks(risk_grounding.chunks)
         catalyst_summaries: list[str] = [catalyst_grounding.summary_text]
 
-        await asyncio.gather(
-            agent_client.record_grounding_log(
-                agent_name="catalyst_grounding",
-                analysis_id=analysis_id,
-                ticker=ticker,
-                grounding=catalyst_grounding,
-            ),
-            agent_client.record_grounding_log(
-                agent_name="auditor_grounding",
-                analysis_id=analysis_id,
-                ticker=ticker,
-                grounding=risk_grounding,
-            ),
+        bg_log_tasks.append(
+            asyncio.create_task(
+                agent_client.record_grounding_log(
+                    agent_name="catalyst_grounding",
+                    analysis_id=analysis_id,
+                    ticker=ticker,
+                    grounding=catalyst_grounding,
+                )
+            )
+        )
+        bg_log_tasks.append(
+            asyncio.create_task(
+                agent_client.record_grounding_log(
+                    agent_name="auditor_grounding",
+                    analysis_id=analysis_id,
+                    ticker=ticker,
+                    grounding=risk_grounding,
+                )
+            )
         )
 
         # Phase B (병렬 Pass 2): Catalyst Flash 구조화 + Auditor Pro 리스크 감사 동시 실행
@@ -423,6 +562,9 @@ async def analyze_ticker_stream(
                 quant_snapshot=chart.quant_snapshot,
                 catalog=catalog,
                 grounding_summaries=catalyst_summaries,
+                chart_start_date=chart_start_date,
+                chart_end_date=chart_end_date,
+                inflection_dates=inflection_dates,
             ),
             run_auditor_pass2_structure(
                 agent_client=agent_client,
@@ -480,13 +622,20 @@ async def analyze_ticker_stream(
                 ticker=ticker,
                 peak_date=peak_date,
                 settings=cfg,
+                chart_start_date=chart_start_date,
+                chart_end_date=chart_end_date,
+                inflection_dates=inflection_dates,
                 reinvestigation_question=followup_question,
             )
-            await agent_client.record_grounding_log(
-                agent_name="catalyst_reinvestigation_grounding",
-                analysis_id=analysis_id,
-                ticker=ticker,
-                grounding=re_grounding,
+            bg_log_tasks.append(
+                asyncio.create_task(
+                    agent_client.record_grounding_log(
+                        agent_name="catalyst_reinvestigation_grounding",
+                        analysis_id=analysis_id,
+                        ticker=ticker,
+                        grounding=re_grounding,
+                    )
+                )
             )
             catalog.add_grounding_chunks(re_grounding.chunks)
             catalyst_summaries.append(re_grounding.summary_text)
@@ -499,6 +648,9 @@ async def analyze_ticker_stream(
                 quant_snapshot=chart.quant_snapshot,
                 catalog=catalog,
                 grounding_summaries=catalyst_summaries,
+                chart_start_date=chart_start_date,
+                chart_end_date=chart_end_date,
+                inflection_dates=inflection_dates,
                 reinvestigation_question=followup_question,
             )
             catalyst_output = re_catalyst_call.parsed
@@ -561,9 +713,9 @@ async def analyze_ticker_stream(
             reinvestigated=reinvestigated,
         )
 
-        # BigQuery 적재 실패 시 로그만 남기고 최종 리포트 정상 반환
+        # BigQuery 적재 실패 시 로그만 남기고 최종 리포트 정상 반환 (백그라운드 grounding 로그 함께 회수)
         t_bq = time.perf_counter()
-        bq_saved = await asyncio.to_thread(
+        insert_task = asyncio.to_thread(
             repo.insert_stock_audit,
             analysis_id=analysis_id,
             ticker=ticker,
@@ -572,6 +724,11 @@ async def analyze_ticker_stream(
             reinvestigated=result.reinvestigated,
             report_json=result.model_dump_json(),
         )
+        if bg_log_tasks:
+            bq_results = await asyncio.gather(insert_task, *bg_log_tasks, return_exceptions=True)
+            bq_saved = bool(bq_results[0]) if not isinstance(bq_results[0], BaseException) else False
+        else:
+            bq_saved = await insert_task
         stage_timings_ms["bq_insert_ms"] = int((time.perf_counter() - t_bq) * 1000)
 
         if meta_out is not None:
@@ -581,6 +738,10 @@ async def analyze_ticker_stream(
             meta_out["rejected_evidence_ids"] = rejected_ids_all
             meta_out["bq_saved"] = bq_saved
             meta_out["stage_timings_ms"] = stage_timings_ms
+            meta_out["ticker_news_count"] = ticker_news_count
+            meta_out["chart_start_date"] = chart_start_date
+            meta_out["chart_end_date"] = chart_end_date
+            meta_out["inflection_dates"] = inflection_dates
 
         yield {
             "event": "result",
@@ -659,6 +820,10 @@ async def run_analysis(
         rejected_evidence_ids=meta.get("rejected_evidence_ids", []),
         bq_saved=bool(meta.get("bq_saved", False)),
         stage_timings_ms=dict(meta.get("stage_timings_ms", {})),
+        ticker_news_count=int(meta.get("ticker_news_count", 0)),
+        chart_start_date=meta.get("chart_start_date"),
+        chart_end_date=meta.get("chart_end_date"),
+        inflection_dates=list(meta.get("inflection_dates", [])),
     )
 
 
@@ -683,6 +848,9 @@ def _cli_main(argv: list[str]) -> int:
     print("\n=== 실행 요약 ===")
     print(f"  analysis_id           : {summary.analysis_id}")
     print(f"  ticker                : {res.ticker}")
+    print(f"  chart_window          : {summary.chart_start_date} ~ {summary.chart_end_date}")
+    print(f"  inflection_dates      : {summary.inflection_dates}")
+    print(f"  ticker_news_count     : {summary.ticker_news_count}")
     print(f"  elapsed_ms            : {summary.elapsed_ms} ms ({summary.elapsed_ms / 1000:.2f}s)")
     print(f"  stage_timings_ms      : {json.dumps(summary.stage_timings_ms, ensure_ascii=False)}")
     print(f"  risk_level            : {res.risk_level}")
