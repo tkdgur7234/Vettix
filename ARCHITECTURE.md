@@ -75,13 +75,14 @@ Vettix/
 2. **`GET /api/v1/chart/{ticker}` (1단계 즉시 응답):**
    - 성공(200): `{ "ticker", "ohlcv": [{"time": "YYYY-MM-DD", "open", "high", "low", "close", "volume"}], "quant_snapshot": {...}, "ticker_news": [...] }`
    - 실패(400): `{ "code": "INVALID_TICKER", "message": "..." }`
-3. **`GET /api/v1/analyze/stream?ticker={ticker}` (2단계 SSE — 브라우저 `EventSource` 호환):**
+3. **`GET /api/v1/analyze/stream?ticker={ticker}&mode={default|append|refresh}&start_date={YYYY-MM-DD}&end_date={YYYY-MM-DD}` (2단계 SSE — 브라우저 `EventSource` 호환):**
+   - `mode`: `default`(24시간 BigQuery 캐시 우선), `append`(기존 결과 제외 목록 기반 누적 추가 탐색 및 URL 비의존 병합), `refresh`(캐시 무시 재분석). `start_date`/`end_date`는 60거래일 범위 내 세부 구간 집중 탐색용 선택 파라미터(`append`와 함께 동작).
    - `event: progress` → `{"step": "...", "message": "..."}`
-   - `event: result` → `{"ticker", "risk_level": "LOW|MODERATE|HIGH_RISK|SPECULATIVE", "summary_lines": [...], "catalysts": [...], "risks": [...], "chart_events": [...], "unmapped_evidences": [...], "reinvestigated": bool}` (`unmapped_evidences` 항목은 `reason`: `FUTURE_NON_TRADING_DAY` | `OUT_OF_CHART_RANGE` | `UNDATED`로 분리)
-   - `event: error` → `{"code": "...", "message": "..."}` (`INVALID_TICKER` 발생 시에도 브라우저 `EventSource` 호환을 위해 HTTP 200 SSE `event: error` (`{"code": "INVALID_TICKER", "message": "..."}`) 전송 후 스트림 종료)
+   - `event: result` → `{"ticker", "risk_level": "LOW|MODERATE|HIGH_RISK|SPECULATIVE", "summary_lines": [...], "catalysts": [...], "risks": [...], "chart_events": [...], "unmapped_evidences": [...], "reinvestigated": bool, "cached": bool, "analyzed_at": "ISO-8601 | null"}` (`unmapped_evidences` 항목은 `reason`: `FUTURE_NON_TRADING_DAY` | `OUT_OF_CHART_RANGE` | `UNDATED`로 분리)
+   - `event: error` → `{"code": "...", "message": "..."}` (`INVALID_TICKER`, `INVALID_PARAMETERS` 발생 시에도 브라우저 `EventSource` 호환을 위해 HTTP 200 SSE `event: error` 전송 후 스트림 종료)
 4. **`chart_events` 항목 필수 필드 (시간 오름차순 정렬 필수):**
-   - `event_id` (`str`, 마커↔하단 상세 카드 1:1 매칭용 고유 식별자), `snapped_date` (`"YYYY-MM-DD"`), `original_date` (`"YYYY-MM-DD"`), `is_non_trading_day` (`bool`), `non_trading_note` (`str | null`, 예: `"주말/비거래일 발생 → 직후 거래일 표기"`), `event_type` (`OFFICIAL` | `ANALYST_MEDIA` | `RUMOR_THEME` | `OFFICIAL_RISK`), `label` (`str`), `url` (`str`).
-   - 마커 색상 매핑: `OFFICIAL`=초록(`green`), `ANALYST_MEDIA`=파랑(`blue`), `RUMOR_THEME`=노랑(`yellow`), `OFFICIAL_RISK`=빨강(`red`).
+   - `event_id` (`str`, 마커↔우측/하단 상세 카드 1:1 매칭용 고유 식별자), `snapped_date` (`"YYYY-MM-DD"`), `original_date` (`"YYYY-MM-DD"`), `is_non_trading_day` (`bool`), `non_trading_note` (`str | null`, 예: `"주말/비거래일 발생 → 직후 거래일 표기"`), `event_type` (`OFFICIAL` | `ANALYST_MEDIA` | `RUMOR_THEME` | `OFFICIAL_RISK`), `label` (`str`), `url` (`str`).
+   - 마커 색상·크기 매핑 (`size: 2`, 저채도 캔들과 분리된 고대비 색상): `OFFICIAL`=진한 파랑(`deep_blue`), `ANALYST_MEDIA`=청록(`teal`), `RUMOR_THEME`=진한 황토(`ochre`), `OFFICIAL_RISK`=진한 자주/마젠타(`magenta`).
 5. **`GET /api/v1/metrics`:** `agent_logs`에서 모델별 평균 지연 시간·JSON 파싱 성공률을 집계하고, 재조사 비율(`reinvestigation_rate`)은 `stock_audits.reinvestigated`에서 별도 집계하여 반환.
 
 ---

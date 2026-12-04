@@ -15,6 +15,7 @@ import time
 import uuid
 from collections.abc import AsyncGenerator, Mapping, Sequence
 from dataclasses import dataclass, field
+from datetime import date, datetime, timezone
 from typing import Any
 from urllib.parse import urlsplit, urlunsplit
 
@@ -38,16 +39,20 @@ from backend.app.exceptions import (
     format_log_error,
 )
 from backend.app.schemas import (
+    AnalysisMode,
     AnalysisResult,
+    CatalystEvidenceItem,
     ChartEvent,
     EventType,
     RawEventInput,
+    RiskItem,
     RiskLevel,
     UnmappedEvidence,
 )
 from backend.app.services.yfinance_tool import (
     extract_chart_window_context,
     fetch_chart_data,
+    normalize_and_prevalidate_ticker,
     snap_events_to_trading_days,
 )
 
@@ -121,6 +126,14 @@ EVENT_TYPE_PRIORITY: dict[EventType, int] = {
     "ANALYST_MEDIA": 2,
     "RUMOR_THEME": 1,
 }
+RISK_SEVERITY_PRIORITY: dict[str, int] = {
+    "LOW": 1,
+    "MODERATE": 2,
+    "HIGH": 3,
+}
+VALID_ANALYSIS_MODES: frozenset[str] = frozenset({"default", "append", "refresh"})
+ISO_DATE_ONLY_RE = re.compile(r"^\d{4}-\d{2}-\d{2}$")
+CACHE_TTL_HOURS = 24
 
 
 @dataclass(frozen=True)
@@ -434,17 +447,348 @@ def _resolve_final_risk_level(
     return raw_risk_level
 
 
+def _validate_mode(raw_mode: str | None) -> AnalysisMode:
+    """분석 모드 쿼리 파라미터(default | append | refresh)를 검증한다."""
+    cleaned = (raw_mode or "default").strip().lower()
+    if cleaned not in VALID_ANALYSIS_MODES:
+        raise VettixError(
+            f"지원하지 않는 분석 모드입니다: {raw_mode!r} (허용: default, append, refresh)",
+            code="INVALID_PARAMETERS",
+            http_status=400,
+        )
+    return cleaned  # type: ignore[return-value]
+
+
+def _parse_optional_iso_date(raw_value: str | None, field_name: str) -> str | None:
+    """YYYY-MM-DD 형식 및 실존 달력 날짜 여부를 검증한다."""
+    if raw_value is None:
+        return None
+    cleaned = raw_value.strip()
+    if not cleaned:
+        return None
+    if not ISO_DATE_ONLY_RE.match(cleaned):
+        raise VettixError(
+            f"{field_name}는 'YYYY-MM-DD' 형식이어야 합니다: {raw_value!r}",
+            code="INVALID_PARAMETERS",
+            http_status=400,
+        )
+    try:
+        date.fromisoformat(cleaned)
+    except ValueError as exc:
+        raise VettixError(
+            f"{field_name}가 유효한 날짜가 아닙니다: {raw_value!r}",
+            code="INVALID_PARAMETERS",
+            http_status=400,
+        ) from exc
+    return cleaned
+
+
+def validate_and_clamp_date_window(
+    start_date: str | None,
+    end_date: str | None,
+    *,
+    window_start: str,
+    window_end: str,
+) -> tuple[str, str] | None:
+    """사용자 지정 start_date/end_date를 검증하고 최근 60거래일 차트 범위 내로 클램핑한다."""
+    parsed_start = _parse_optional_iso_date(start_date, "start_date")
+    parsed_end = _parse_optional_iso_date(end_date, "end_date")
+    if parsed_start is None and parsed_end is None:
+        return None
+
+    if parsed_start is not None and parsed_end is not None and parsed_start > parsed_end:
+        raise VettixError(
+            f"start_date({parsed_start})는 end_date({parsed_end})보다 늦을 수 없습니다.",
+            code="INVALID_PARAMETERS",
+            http_status=400,
+        )
+
+    if parsed_end is not None and parsed_end < window_start:
+        raise VettixError(
+            f"end_date({parsed_end})가 최근 60거래일 차트 시작일({window_start}) 이전입니다.",
+            code="INVALID_PARAMETERS",
+            http_status=400,
+        )
+    if parsed_start is not None and parsed_start > window_end:
+        raise VettixError(
+            f"start_date({parsed_start})가 최근 60거래일 차트 종료일({window_end}) 이후입니다.",
+            code="INVALID_PARAMETERS",
+            http_status=400,
+        )
+
+    clamped_start = max(parsed_start or window_start, window_start)
+    clamped_end = min(parsed_end or window_end, window_end)
+    if clamped_start > clamped_end:
+        raise VettixError(
+            f"지정한 구간이 최근 60거래일 범위({window_start} ~ {window_end})와 겹치지 않습니다.",
+            code="INVALID_PARAMETERS",
+            http_status=400,
+        )
+    return clamped_start, clamped_end
+
+
+def _is_similar_event_label(a: str, b: str, *, threshold: float = 0.55) -> bool:
+    """URL 변동과 무관하게 두 이벤트 제목이 동일 사건을 가리키는지 판별한다."""
+    compact_a = re.sub(r"[^가-힣a-zA-Z0-9]", "", a or "").lower()
+    compact_b = re.sub(r"[^가-힣a-zA-Z0-9]", "", b or "").lower()
+    if not compact_a or not compact_b:
+        return False
+    if compact_a == compact_b:
+        return True
+    if min(len(compact_a), len(compact_b)) >= 6 and (
+        compact_a in compact_b or compact_b in compact_a
+    ):
+        return True
+
+    tokens_a = _extract_summary_tokens(a or "")
+    tokens_b = _extract_summary_tokens(b or "")
+    if tokens_a and tokens_b:
+        min_tok = min(len(tokens_a), len(tokens_b))
+        if min_tok >= 2 and (len(tokens_a & tokens_b) / min_tok) >= threshold:
+            return True
+
+    bigrams_a = _extract_char_bigrams(a or "")
+    bigrams_b = _extract_char_bigrams(b or "")
+    if bigrams_a and bigrams_b:
+        min_bg = min(len(bigrams_a), len(bigrams_b))
+        if min_bg >= 5 and (len(bigrams_a & bigrams_b) / min_bg) >= threshold:
+            return True
+
+    return False
+
+
+def _parse_stored_analysis_result(report_json: str) -> AnalysisResult | None:
+    """BigQuery에 저장된 report_json 문자열을 AnalysisResult로 안전 파싱한다."""
+    try:
+        return AnalysisResult.model_validate_json(report_json)
+    except Exception as exc:
+        logger.warning(
+            format_log_error(
+                "orchestrator",
+                "StoredReportParseError",
+                f"저장된 report_json 파싱 실패(캐시/누적 기준 무시): {type(exc).__name__}: {exc}",
+            )
+        )
+        return None
+
+
+def _build_negative_context_list(
+    base_result: AnalysisResult | None,
+    *,
+    focus_start: str | None = None,
+    focus_end: str | None = None,
+    max_items: int = 15,
+) -> list[str]:
+    """기존 분석에서 확보한 (original_date, event_type, label)을 제외 목록으로 구성한다."""
+    if base_result is None:
+        return []
+
+    raw_items: list[tuple[str | None, str, str]] = []
+    for ev in base_result.chart_events:
+        raw_items.append((ev.original_date or ev.snapped_date, ev.event_type, ev.label))
+    for cat in base_result.catalysts:
+        raw_items.append((cat.original_date, cat.event_type, cat.label))
+    for risk in base_result.risks:
+        if risk.original_date:
+            raw_items.append((risk.original_date, "OFFICIAL_RISK", risk.label))
+    for unmapped in base_result.unmapped_evidences:
+        raw_items.append((unmapped.original_date, unmapped.event_type, unmapped.label))
+
+    in_window: list[tuple[str | None, str, str]] = []
+    others: list[tuple[str | None, str, str]] = []
+    for dt_str, etype, lbl in raw_items:
+        clean_lbl = " ".join((lbl or "").split()).strip()
+        if not clean_lbl:
+            continue
+        if focus_start and focus_end and dt_str and focus_start <= dt_str <= focus_end:
+            in_window.append((dt_str, etype, clean_lbl))
+        else:
+            others.append((dt_str, etype, clean_lbl))
+
+    ordered = [*in_window, *others]
+    selected: list[tuple[str | None, str, str]] = []
+    for dt_str, etype, clean_lbl in ordered:
+        duplicate = any(
+            prev_dt == dt_str and prev_type == etype and _is_similar_event_label(prev_lbl, clean_lbl)
+            for prev_dt, prev_type, prev_lbl in selected
+        )
+        if duplicate:
+            continue
+        selected.append((dt_str, etype, clean_lbl))
+        if len(selected) >= max_items:
+            break
+
+    return [
+        f"{dt_str or '날짜미확인'} | {etype} | {clean_lbl}"
+        for dt_str, etype, clean_lbl in selected
+    ]
+
+
+def _merge_analysis_results(
+    *,
+    base: AnalysisResult,
+    incoming_catalysts: Sequence[CatalystEvidenceItem],
+    incoming_risks: Sequence[RiskItem],
+    incoming_chart_events: Sequence[ChartEvent],
+    incoming_unmapped: Sequence[UnmappedEvidence],
+    incoming_audit_lines: Sequence[str],
+    incoming_catalyst_lines: Sequence[str],
+    incoming_risk_level: RiskLevel,
+    incoming_reinvestigated: bool,
+    analyzed_at_iso: str,
+) -> AnalysisResult:
+    """기존 결과와 신규 탐색 결과를 URL이 아닌 날짜·유형·제목 유사도 기준으로 병합·중복 제거한다."""
+    merged_chart_events: list[ChartEvent] = list(base.chart_events)
+    for new_ev in incoming_chart_events:
+        matched_idx: int | None = None
+        for idx, existing in enumerate(merged_chart_events):
+            if existing.snapped_date != new_ev.snapped_date:
+                continue
+            if existing.event_type == new_ev.event_type and _is_similar_event_label(
+                existing.label, new_ev.label
+            ):
+                matched_idx = idx
+                break
+            if existing.event_type != new_ev.event_type and _is_similar_event_label(
+                existing.label, new_ev.label, threshold=0.70
+            ):
+                matched_idx = idx
+                break
+
+        if matched_idx is None:
+            merged_chart_events.append(new_ev)
+            continue
+
+        existing = merged_chart_events[matched_idx]
+        existing_prio = EVENT_TYPE_PRIORITY.get(existing.event_type, 0)
+        new_prio = EVENT_TYPE_PRIORITY.get(new_ev.event_type, 0)
+        if new_prio > existing_prio:
+            merged_chart_events[matched_idx] = new_ev
+
+    merged_chart_events.sort(
+        key=lambda item: (item.snapped_date, item.original_date, item.label, item.url)
+    )
+    final_chart_events = [
+        item.model_copy(update={"event_id": f"evt-{idx}"})
+        for idx, item in enumerate(merged_chart_events, start=1)
+    ]
+
+    merged_catalysts: list[CatalystEvidenceItem] = list(base.catalysts)
+    for cat in incoming_catalysts:
+        dup = any(
+            (
+                existing.event_type == cat.event_type
+                and existing.original_date == cat.original_date
+                and _is_similar_event_label(existing.label, cat.label)
+            )
+            or (
+                existing.event_type == cat.event_type
+                and _is_similar_event_label(existing.label, cat.label, threshold=0.75)
+            )
+            for existing in merged_catalysts
+        )
+        if not dup:
+            merged_catalysts.append(cat)
+
+    merged_risks: list[RiskItem] = list(base.risks)
+    for risk in incoming_risks:
+        matched_risk_idx: int | None = None
+        for idx, existing in enumerate(merged_risks):
+            if (
+                existing.original_date == risk.original_date
+                and existing.category.strip().upper() == risk.category.strip().upper()
+                and _is_similar_event_label(existing.label, risk.label)
+            ):
+                matched_risk_idx = idx
+                break
+            if (
+                existing.category.strip().upper() == risk.category.strip().upper()
+                and _is_similar_event_label(existing.label, risk.label, threshold=0.75)
+            ):
+                matched_risk_idx = idx
+                break
+        if matched_risk_idx is None:
+            merged_risks.append(risk)
+        else:
+            existing_risk = merged_risks[matched_risk_idx]
+            if RISK_SEVERITY_PRIORITY.get(risk.severity, 0) > RISK_SEVERITY_PRIORITY.get(
+                existing_risk.severity, 0
+            ):
+                merged_risks[matched_risk_idx] = risk
+
+    merged_unmapped: list[UnmappedEvidence] = []
+    for item in [*base.unmapped_evidences, *incoming_unmapped]:
+        already_on_chart = any(
+            (ev.original_date == item.original_date or ev.snapped_date == item.original_date)
+            and _is_similar_event_label(ev.label, item.label, threshold=0.60)
+            for ev in final_chart_events
+        )
+        if already_on_chart:
+            continue
+        dup = any(
+            existing.reason == item.reason
+            and existing.event_type == item.event_type
+            and _is_similar_event_label(existing.label, item.label)
+            for existing in merged_unmapped
+        )
+        if not dup:
+            merged_unmapped.append(item)
+
+    final_unmapped = [
+        ev.model_copy(update={"event_id": f"unmapped-{idx}"})
+        for idx, ev in enumerate(merged_unmapped, start=1)
+    ]
+
+    merged_has_official = any(cat.event_type == "OFFICIAL" for cat in merged_catalysts)
+    base_non_verdict_lines = [
+        line for line in base.summary_lines if line.strip() != NO_OFFICIAL_CATALYST_VERDICT
+    ]
+    merged_summary_lines = _merge_summary_lines(
+        audit_lines=[*incoming_audit_lines, *base_non_verdict_lines],
+        catalyst_lines=list(incoming_catalyst_lines),
+        has_official=merged_has_official,
+    )
+
+    risk_order = {"LOW": 1, "MODERATE": 2, "SPECULATIVE": 3, "HIGH_RISK": 4}
+    base_risk = base.risk_level
+    if merged_has_official and base_risk == "SPECULATIVE":
+        resolved_risk: RiskLevel = incoming_risk_level
+    elif risk_order.get(incoming_risk_level, 0) >= risk_order.get(base_risk, 0):
+        resolved_risk = incoming_risk_level
+    else:
+        resolved_risk = base_risk
+    resolved_risk = _resolve_final_risk_level(resolved_risk, has_official=merged_has_official)
+
+    return AnalysisResult(
+        ticker=base.ticker,
+        risk_level=resolved_risk,
+        summary_lines=merged_summary_lines,
+        catalysts=merged_catalysts,
+        risks=merged_risks,
+        chart_events=final_chart_events,
+        unmapped_evidences=final_unmapped,
+        reinvestigated=base.reinvestigated or incoming_reinvestigated,
+        cached=False,
+        analyzed_at=analyzed_at_iso,
+    )
+
+
 async def analyze_ticker_stream(
     raw_ticker: str,
     *,
+    mode: str = "default",
+    start_date: str | None = None,
+    end_date: str | None = None,
     settings: Settings | None = None,
     repository: BigQueryRepository | None = None,
     meta_out: dict[str, Any] | None = None,
 ) -> AsyncGenerator[dict[str, Any], None]:
     """2-Pass 병렬 멀티 에이전트 파이프라인을 실행하며 SSE 이벤트(progress/result/error)를 생성한다.
 
-    전체 제너레이터를 try ... except Exception으로 감싸 InvalidTickerError를 포함한
-    모든 예외에서 event: error를 전송한 뒤 안전 종료한다.
+    - mode='default' (구간 미지정): 최근 24시간 내 BigQuery 캐시가 있으면 LLM 없이 즉시 반환한다.
+    - mode='append' (또는 start_date/end_date 지정): 기존 결과의 제외 목록(Negative Context)을 주입해
+      누락된 재료(또는 지정 구간)를 추가 탐색한 뒤 URL 비의존 중복 제거·병합하여 새 행으로 INSERT한다.
+    - mode='refresh': 캐시를 무시하고 처음부터 신규 분석 후 새 행으로 INSERT한다.
     """
     started = time.perf_counter()
     analysis_id = str(uuid.uuid4())
@@ -455,20 +799,67 @@ async def analyze_ticker_stream(
     bg_log_tasks: list[asyncio.Task[None]] = []
 
     try:
+        parsed_mode = _validate_mode(mode)
+        raw_start_parsed = _parse_optional_iso_date(start_date, "start_date")
+        raw_end_parsed = _parse_optional_iso_date(end_date, "end_date")
+        if raw_start_parsed is not None and raw_end_parsed is not None and raw_start_parsed > raw_end_parsed:
+            raise VettixError(
+                f"start_date({raw_start_parsed})는 end_date({raw_end_parsed})보다 늦을 수 없습니다.",
+                code="INVALID_PARAMETERS",
+                http_status=400,
+            )
+
+        has_subwindow_request = raw_start_parsed is not None or raw_end_parsed is not None
+        effective_mode: AnalysisMode = "append" if (has_subwindow_request and parsed_mode == "default") else parsed_mode
+        normalized_ticker = normalize_and_prevalidate_ticker(raw_ticker)
+
         cfg = settings or get_settings()
         repo = repository if repository is not None else BigQueryRepository(cfg)
         agent_client = GeminiAgentClient(settings=cfg, repository=repo)
 
-        # Step 0 & Step 1: Gatekeeper + yfinance 정량/뉴스 수집
+        # Step 0 & Step 1: Gatekeeper (+ default 모드 시 24시간 BigQuery 캐시 우선 확인)
         yield {
             "event": "progress",
             "data": {
                 "step": "quant_gatekeeper",
-                "message": f"{raw_ticker.strip().upper()} 미국 상장 주식 검증 및 정량 데이터 수집 중...",
+                "message": f"{normalized_ticker} 미국 상장 주식 검증 및 최근 분석 이력 확인 중...",
             },
         }
+
+        if effective_mode == "default" and not has_subwindow_request:
+            t_cache = time.perf_counter()
+            cached_record = await asyncio.to_thread(
+                repo.fetch_latest_cached_audit,
+                normalized_ticker,
+                ttl_hours=CACHE_TTL_HOURS,
+            )
+            stage_timings_ms["bq_cache_lookup_ms"] = int((time.perf_counter() - t_cache) * 1000)
+            if cached_record is not None:
+                parsed_cached = _parse_stored_analysis_result(cached_record.report_json)
+                if parsed_cached is not None:
+                    cached_result = parsed_cached.model_copy(
+                        update={
+                            "cached": True,
+                            "analyzed_at": cached_record.created_at_iso,
+                        }
+                    )
+                    if meta_out is not None:
+                        meta_out["analysis_id"] = cached_record.analysis_id
+                        meta_out["elapsed_ms"] = int((time.perf_counter() - started) * 1000)
+                        meta_out["evidence_map"] = {}
+                        meta_out["rejected_evidence_ids"] = []
+                        meta_out["bq_saved"] = False
+                        meta_out["cached"] = True
+                        meta_out["stage_timings_ms"] = stage_timings_ms
+                        meta_out["ticker_news_count"] = 0
+                    yield {
+                        "event": "result",
+                        "data": cached_result.model_dump(),
+                    }
+                    return
+
         t0 = time.perf_counter()
-        chart = await asyncio.to_thread(fetch_chart_data, raw_ticker)
+        chart = await asyncio.to_thread(fetch_chart_data, normalized_ticker)
         stage_timings_ms["stage1_yfinance_ms"] = int((time.perf_counter() - t0) * 1000)
 
         ticker = chart.ticker
@@ -479,6 +870,55 @@ async def analyze_ticker_stream(
         inflection_dates = window_ctx.inflection_dates
         ticker_news_count = len(chart.ticker_news)
 
+        focus_start: str | None = None
+        focus_end: str | None = None
+        is_subwindow_focus = False
+        active_start = chart_start_date
+        active_end = chart_end_date
+        active_inflections = inflection_dates
+        active_peak = peak_date
+
+        if has_subwindow_request:
+            if not chart_start_date or not chart_end_date:
+                raise VettixError(
+                    "60거래일 차트 기간 정보를 확인할 수 없어 구간 탐색을 수행할 수 없습니다.",
+                    code="INVALID_PARAMETERS",
+                    http_status=400,
+                )
+            clamped = validate_and_clamp_date_window(
+                raw_start_parsed,
+                raw_end_parsed,
+                window_start=chart_start_date,
+                window_end=chart_end_date,
+            )
+            if clamped is not None:
+                focus_start, focus_end = clamped
+                is_subwindow_focus = True
+                active_start = focus_start
+                active_end = focus_end
+                sub_bars = [b for b in chart.ohlcv if focus_start <= b.time <= focus_end]
+                if sub_bars:
+                    sub_ctx = extract_chart_window_context(
+                        sub_bars,
+                        analysis_trading_days=len(sub_bars),
+                    )
+                    active_inflections = sub_ctx.inflection_dates
+                    active_peak = max(sub_bars, key=lambda b: b.close).time
+                else:
+                    active_inflections = []
+
+        base_result: AnalysisResult | None = None
+        excluded_events: list[str] = []
+        if effective_mode == "append":
+            prior_record = await asyncio.to_thread(repo.fetch_latest_audit_by_ticker, ticker)
+            if prior_record is not None:
+                base_result = _parse_stored_analysis_result(prior_record.report_json)
+                excluded_events = _build_negative_context_list(
+                    base_result,
+                    focus_start=focus_start,
+                    focus_end=focus_end,
+                )
+
         if chart.ticker_news:
             catalog.add_ticker_news(chart.ticker_news)
         else:
@@ -488,30 +928,39 @@ async def analyze_ticker_stream(
             )
 
         # Phase A (병렬 Pass 1): Catalyst 재료 검색 + Auditor 악재·오버행 검색 동시 실행
+        focus_label = f" ({active_start} ~ {active_end})" if is_subwindow_focus and active_start and active_end else ""
         yield {
             "event": "progress",
             "data": {
                 "step": "catalyst_search",
-                "message": f"{ticker} 상승 재료 및 오버행·악재 웹 검색(Pass 1) 병렬 진행 중...",
+                "message": (
+                    f"{ticker}{focus_label} 누적 추가 탐색(Pass 1) 진행 중..."
+                    if effective_mode == "append"
+                    else f"{ticker} 상승 재료 및 오버행·악재 웹 검색(Pass 1) 병렬 진행 중..."
+                ),
             },
         }
         t_p1 = time.perf_counter()
         catalyst_grounding, risk_grounding = await asyncio.gather(
             run_catalyst_pass1_grounding(
                 ticker=ticker,
-                peak_date=peak_date,
+                peak_date=active_peak,
                 settings=cfg,
-                chart_start_date=chart_start_date,
-                chart_end_date=chart_end_date,
-                inflection_dates=inflection_dates,
+                chart_start_date=active_start,
+                chart_end_date=active_end,
+                inflection_dates=active_inflections,
+                excluded_events=excluded_events,
+                is_subwindow_focus=is_subwindow_focus,
             ),
             run_auditor_pass1_grounding(
                 ticker=ticker,
-                peak_date=peak_date,
+                peak_date=active_peak,
                 settings=cfg,
-                chart_start_date=chart_start_date,
-                chart_end_date=chart_end_date,
-                inflection_dates=inflection_dates,
+                chart_start_date=active_start,
+                chart_end_date=active_end,
+                inflection_dates=active_inflections,
+                excluded_events=excluded_events,
+                is_subwindow_focus=is_subwindow_focus,
             ),
         )
         stage_timings_ms["pass1_parallel_ms"] = int((time.perf_counter() - t_p1) * 1000)
@@ -562,9 +1011,11 @@ async def analyze_ticker_stream(
                 quant_snapshot=chart.quant_snapshot,
                 catalog=catalog,
                 grounding_summaries=catalyst_summaries,
-                chart_start_date=chart_start_date,
-                chart_end_date=chart_end_date,
-                inflection_dates=inflection_dates,
+                chart_start_date=active_start,
+                chart_end_date=active_end,
+                inflection_dates=active_inflections,
+                excluded_events=excluded_events,
+                is_subwindow_focus=is_subwindow_focus,
             ),
             run_auditor_pass2_structure(
                 agent_client=agent_client,
@@ -577,6 +1028,10 @@ async def analyze_ticker_stream(
                 catalyst_output=None,
                 catalyst_grounding_summary=catalyst_grounding.summary_text,
                 is_reinvestigation_audit=False,
+                excluded_events=excluded_events,
+                is_subwindow_focus=is_subwindow_focus,
+                chart_start_date=active_start,
+                chart_end_date=active_end,
             ),
         )
         stage_timings_ms["pass2_parallel_ms"] = int((time.perf_counter() - t_p2) * 1000)
@@ -597,17 +1052,22 @@ async def analyze_ticker_stream(
         # Step 4: Orchestrator Gate (최대 1회 동적 재조사 루프)
         reinvestigated = False
         reinvestigation_count = 0
-        if (
-            reinvestigation_count < MAX_REINVESTIGATIONS
-            and _should_trigger_reinvestigation(audit_output, verification)
-        ):
+        base_has_official = bool(
+            base_result and any(c.event_type == "OFFICIAL" for c in base_result.catalysts)
+        )
+        needs_reinvest = (
+            verification.core_catalyst_url_failed
+            if (effective_mode == "append" and (base_has_official or is_subwindow_focus))
+            else _should_trigger_reinvestigation(audit_output, verification)
+        )
+        if reinvestigation_count < MAX_REINVESTIGATIONS and needs_reinvest:
             reinvestigated = True
             reinvestigation_count += 1
             followup_question = (
                 audit_output.reinvestigation_question.strip()
                 if audit_output.reinvestigation_question
                 and audit_output.reinvestigation_question.strip()
-                else _build_default_reinvestigation_question(ticker, peak_date)
+                else _build_default_reinvestigation_question(ticker, active_peak)
             )
             yield {
                 "event": "progress",
@@ -620,12 +1080,14 @@ async def analyze_ticker_stream(
             t_re = time.perf_counter()
             re_grounding = await run_catalyst_pass1_grounding(
                 ticker=ticker,
-                peak_date=peak_date,
+                peak_date=active_peak,
                 settings=cfg,
-                chart_start_date=chart_start_date,
-                chart_end_date=chart_end_date,
-                inflection_dates=inflection_dates,
+                chart_start_date=active_start,
+                chart_end_date=active_end,
+                inflection_dates=active_inflections,
                 reinvestigation_question=followup_question,
+                excluded_events=excluded_events,
+                is_subwindow_focus=is_subwindow_focus,
             )
             bg_log_tasks.append(
                 asyncio.create_task(
@@ -648,10 +1110,12 @@ async def analyze_ticker_stream(
                 quant_snapshot=chart.quant_snapshot,
                 catalog=catalog,
                 grounding_summaries=catalyst_summaries,
-                chart_start_date=chart_start_date,
-                chart_end_date=chart_end_date,
-                inflection_dates=inflection_dates,
+                chart_start_date=active_start,
+                chart_end_date=active_end,
+                inflection_dates=active_inflections,
                 reinvestigation_question=followup_question,
+                excluded_events=excluded_events,
+                is_subwindow_focus=is_subwindow_focus,
             )
             catalyst_output = re_catalyst_call.parsed
 
@@ -666,6 +1130,10 @@ async def analyze_ticker_stream(
                 catalyst_output=catalyst_output,
                 catalyst_grounding_summary=None,
                 is_reinvestigation_audit=True,
+                excluded_events=excluded_events,
+                is_subwindow_focus=is_subwindow_focus,
+                chart_start_date=active_start,
+                chart_end_date=active_end,
             )
             audit_output = re_audit_call.parsed
             stage_timings_ms["reinvestigation_ms"] = int((time.perf_counter() - t_re) * 1000)
@@ -678,12 +1146,16 @@ async def analyze_ticker_stream(
             rejected_ids_all.extend(verification.rejected_catalyst_ids)
             rejected_ids_all.extend(verification.rejected_risk_ids)
 
-        # Step 5: ET 비거래일 날짜 보정 + 중복 마커 병합 + BigQuery Append-Only 적재
+        # Step 5: ET 비거래일 날짜 보정 + 누적 병합·중복 마커 정리 + BigQuery Append-Only 적재
         yield {
             "event": "progress",
             "data": {
                 "step": "finalize",
-                "message": f"{ticker} 비거래일 날짜 보정, 중복 마커 정리 및 최종 리포트 생성 중...",
+                "message": (
+                    f"{ticker} 기존 이력과 병합·중복 제거 및 최종 리포트 저장 중..."
+                    if effective_mode == "append" and base_result is not None
+                    else f"{ticker} 비거래일 날짜 보정, 중복 마커 정리 및 최종 리포트 생성 중..."
+                ),
             },
         }
         evidence_map = catalog.as_map()
@@ -692,26 +1164,43 @@ async def analyze_ticker_stream(
         deduped_chart_events = _deduplicate_chart_events(snapped.chart_events)
         deduped_unmapped = _deduplicate_unmapped_evidences(snapped.unmapped_evidences)
 
+        analyzed_at_iso = datetime.now(timezone.utc).isoformat()
         final_risk_level = _resolve_final_risk_level(
             audit_output.risk_level,
             has_official=verification.has_verified_official_catalyst,
         )
-        final_summary_lines = _merge_summary_lines(
-            audit_lines=audit_output.summary_lines,
-            catalyst_lines=catalyst_output.summary_lines,
-            has_official=verification.has_verified_official_catalyst,
-        )
 
-        result = AnalysisResult(
-            ticker=ticker,
-            risk_level=final_risk_level,
-            summary_lines=final_summary_lines,
-            catalysts=verification.verified_catalysts,
-            risks=verification.verified_risks,
-            chart_events=deduped_chart_events,
-            unmapped_evidences=deduped_unmapped,
-            reinvestigated=reinvestigated,
-        )
+        if effective_mode == "append" and base_result is not None:
+            result = _merge_analysis_results(
+                base=base_result,
+                incoming_catalysts=verification.verified_catalysts,
+                incoming_risks=verification.verified_risks,
+                incoming_chart_events=deduped_chart_events,
+                incoming_unmapped=deduped_unmapped,
+                incoming_audit_lines=audit_output.summary_lines,
+                incoming_catalyst_lines=catalyst_output.summary_lines,
+                incoming_risk_level=final_risk_level,
+                incoming_reinvestigated=reinvestigated,
+                analyzed_at_iso=analyzed_at_iso,
+            )
+        else:
+            final_summary_lines = _merge_summary_lines(
+                audit_lines=audit_output.summary_lines,
+                catalyst_lines=catalyst_output.summary_lines,
+                has_official=verification.has_verified_official_catalyst,
+            )
+            result = AnalysisResult(
+                ticker=ticker,
+                risk_level=final_risk_level,
+                summary_lines=final_summary_lines,
+                catalysts=verification.verified_catalysts,
+                risks=verification.verified_risks,
+                chart_events=deduped_chart_events,
+                unmapped_evidences=deduped_unmapped,
+                reinvestigated=reinvestigated,
+                cached=False,
+                analyzed_at=analyzed_at_iso,
+            )
 
         # BigQuery 적재 실패 시 로그만 남기고 최종 리포트 정상 반환 (백그라운드 grounding 로그 함께 회수)
         t_bq = time.perf_counter()
@@ -723,6 +1212,7 @@ async def analyze_ticker_stream(
             risk_level=result.risk_level,
             reinvestigated=result.reinvestigated,
             report_json=result.model_dump_json(),
+            created_at=analyzed_at_iso,
         )
         if bg_log_tasks:
             bq_results = await asyncio.gather(insert_task, *bg_log_tasks, return_exceptions=True)
@@ -737,6 +1227,7 @@ async def analyze_ticker_stream(
             meta_out["evidence_map"] = evidence_map
             meta_out["rejected_evidence_ids"] = rejected_ids_all
             meta_out["bq_saved"] = bq_saved
+            meta_out["cached"] = False
             meta_out["stage_timings_ms"] = stage_timings_ms
             meta_out["ticker_news_count"] = ticker_news_count
             meta_out["chart_start_date"] = chart_start_date
@@ -780,6 +1271,9 @@ async def analyze_ticker_stream(
 async def run_analysis(
     raw_ticker: str,
     *,
+    mode: AnalysisMode = "default",
+    start_date: str | None = None,
+    end_date: str | None = None,
     settings: Settings | None = None,
     repository: BigQueryRepository | None = None,
     verbose: bool = False,
@@ -791,6 +1285,9 @@ async def run_analysis(
 
     async for event_obj in analyze_ticker_stream(
         raw_ticker,
+        mode=mode,
+        start_date=start_date,
+        end_date=end_date,
         settings=settings,
         repository=repository,
         meta_out=meta,

@@ -303,9 +303,15 @@
       {
         "method": "GET",
         "path": "/api/v1/analyze/stream",
-        "url_template": "/api/v1/analyze/stream?ticker={ticker}",
-        "purpose": "2단계 멀티 에이전트 분석 SSE 스트리밍 (브라우저 EventSource 호환)",
+        "url_template": "/api/v1/analyze/stream?ticker={ticker}&mode={mode}&start_date={start_date}&end_date={end_date}",
+        "purpose": "2단계 멀티 에이전트 분석 SSE 스트리밍 (24시간 캐시, 누적 심화, 60거래일 세부 구간 집중 탐색 지원)",
         "transport": "text/event-stream",
+        "cache_policy": {
+          "ttl_hours": 24,
+          "default_mode": "Return cached stock_audits row within 24h without LLM invocation (cached=true)",
+          "append_mode": "Pass Negative Context (existing events) to Pass 1/2, focus optional start_date..end_date sub-window, merge & deduplicate by (date, type, label similarity), and Append-Only INSERT new snapshot",
+          "refresh_mode": "Bypass cache, run full pipeline, and Append-Only INSERT new snapshot"
+        },
         "invalid_ticker_sse_policy": {
           "http_status": 200,
           "sse_event": "error",
@@ -322,6 +328,28 @@
             "required": true,
             "normalization": "uppercase",
             "domain": "US_EQUITY_NYSE_NASDAQ"
+          },
+          "mode": {
+            "type": "string",
+            "required": false,
+            "default": "default",
+            "enum": [
+              "default",
+              "append",
+              "refresh"
+            ]
+          },
+          "start_date": {
+            "type": "string",
+            "required": false,
+            "format": "YYYY-MM-DD",
+            "constraint": "Clamped and validated within recent 60 trading days window"
+          },
+          "end_date": {
+            "type": "string",
+            "required": false,
+            "format": "YYYY-MM-DD",
+            "constraint": "Clamped and validated within recent 60 trading days window (start_date <= end_date)"
           }
         },
         "sse_events": {
@@ -355,7 +383,9 @@
                   "UNDATED"
                 ]
               },
-              "reinvestigated": "boolean"
+              "reinvestigated": "boolean",
+              "cached": "boolean (optional, default false)",
+              "analyzed_at": "string (ISO-8601) | null (optional)"
             }
           },
           "error": {
@@ -367,6 +397,7 @@
         },
         "error_codes": [
           "INVALID_TICKER",
+          "INVALID_PARAMETERS",
           "AGENT_EXECUTION_ERROR",
           "STREAM_ERROR"
         ]
@@ -410,11 +441,12 @@
       "snap_target": "next_trading_day_in_ohlcv",
       "unmapped_routing": "Move future non-trading-day events without an available next trading day in ohlcv (FUTURE_NON_TRADING_DAY), past events before ohlcv[0].time without snapping to the first trading day (OUT_OF_CHART_RANGE), and undated evidence (UNDATED) to unmapped_evidences"
     },
+    "marker_size": 2,
     "marker_color_mapping": {
-      "OFFICIAL": "green",
-      "ANALYST_MEDIA": "blue",
-      "RUMOR_THEME": "yellow",
-      "OFFICIAL_RISK": "red"
+      "OFFICIAL": "deep_blue",
+      "ANALYST_MEDIA": "teal",
+      "RUMOR_THEME": "ochre",
+      "OFFICIAL_RISK": "magenta"
     },
     "required_fields": {
       "event_id": {

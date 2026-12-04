@@ -48,7 +48,7 @@ AUDITOR_SYSTEM_INSTRUCTION = """당신은 미국 주식(NYSE/NASDAQ)의 재료 �
 3. 유상증자(offering/ATM), S-3 선반등록, 전환사채(convertible notes), 워런트(warrants), 주식병합(reverse split), SEC/DOJ 조사·집단소송, CEO·임원 사임, 수출 통제, 현금 대비 과도한 부채, 지속 적자 등 오버행·규제·펀더멘털 리스크를 중점 점검하세요.
 4. 외부 뉴스·공시 근거가 있는 리스크 항목은 반드시 [수집된 근거 목록]의 실존 evidence_id(G-* 또는 N-*)만 기입하세요. 정량 스냅샷 자체의 재무 구조 리스크로 외부 기사가 없는 경우에만 evidence_id를 null로 두세요.
 5. 공식 재료(OFFICIAL)가 없거나 근거가 빈약하여 추가 공시·IR 확인이 필요하면 needs_reinvestigation=true로 설정하고, 구체적인 후속 검증 질문(reinvestigation_question)을 작성하세요.
-6. original_date는 미국 동부시간(ET) 기준 'YYYY-MM-DD' 형식만 기입하고 불명확하면 null로 두세요.
+6. 후속 보도일이나 재인용 기사 발행일이 아닌, 해당 사건의 **최초 공시·발표일**(미국 동부시간 ET 기준 'YYYY-MM-DD') 기준으로 original_date를 기입하고 불명확하면 null로 두세요.
 7. [100% 한국어 출력 강제] summary_lines, label, summary의 모든 문장은 반드시 자연스러운 한국어로만 작성하세요(영문 문장·영문 헤드라인 복붙 금지). summary_lines는 핵심 2~3줄, risks는 중요도 순 최대 4건으로 간결하게 작성하세요."""
 
 
@@ -62,7 +62,7 @@ class RiskLLMEvidence(BaseModel):
     severity: Literal["LOW", "MODERATE", "HIGH"]
     original_date: str | None = Field(
         default=None,
-        description="미국 동부시간(ET) 기준 YYYY-MM-DD 또는 확인 불가 시 null",
+        description="후속 보도일이 아닌 최초 공시·발표일 기준 미국 동부시간(ET) YYYY-MM-DD 또는 확인 불가 시 null",
     )
     label: str = Field(..., description="차트 마커 및 리스크 카드용 간결한 한국어 라벨 (영문 헤드라인 금지)")
     summary: str = Field(..., description="팩트 기반 리스크 설명 (반드시 한국어, 투자 자문 금지)")
@@ -110,6 +110,8 @@ def build_risk_grounding_query(
     chart_start_date: str | None = None,
     chart_end_date: str | None = None,
     inflection_dates: Sequence[str] | None = None,
+    excluded_events: Sequence[str] | None = None,
+    is_subwindow_focus: bool = False,
 ) -> str:
     """Pass 1 악재·오버행 전용 Google Search Grounding 질의를 생성한다."""
     range_phrase = (
@@ -134,12 +136,26 @@ def build_risk_grounding_query(
     else:
         priority_sentence = ""
 
+    cleaned_excluded = [e.strip() for e in (excluded_events or []) if e and e.strip()][:15]
+    exclusion_clause = (
+        " Already identified events (DO NOT repeat these; search for OTHER distinct dates or risk events "
+        f"missed previously): {'; '.join(cleaned_excluded)}."
+        if cleaned_excluded
+        else ""
+    )
+    subwindow_clause = (
+        f" Focus strictly on negative/risk events first announced between {chart_start_date} and {chart_end_date} (ET)."
+        if is_subwindow_focus and chart_start_date and chart_end_date
+        else ""
+    )
+
     return (
         f"Search for negative risks, overhang, dilution, S-3 shelf registration, ATM equity offering, "
         f"convertible notes, warrants, reverse stock split, SEC investigation, shareholder lawsuit, "
         f"executive resignation, export restrictions, or earnings miss for US stock ticker {ticker}{range_phrase}."
         f"{priority_sentence} "
-        f"Include exact dates in US Eastern Time (YYYY-MM-DD) for each event if confirmed."
+        f"Include exact original announcement dates in US Eastern Time (YYYY-MM-DD) for each event if confirmed."
+        f"{subwindow_clause}{exclusion_clause}"
     )
 
 
@@ -151,6 +167,8 @@ async def run_auditor_pass1_grounding(
     chart_start_date: str | None = None,
     chart_end_date: str | None = None,
     inflection_dates: Sequence[str] | None = None,
+    excluded_events: Sequence[str] | None = None,
+    is_subwindow_focus: bool = False,
 ) -> GroundingResult:
     """Pass 1: GEMINI_FLASH_MODEL로 악재·오버행 전용 Grounding을 비동기 격리·429 백오프 실행한다."""
     query = build_risk_grounding_query(
@@ -159,6 +177,8 @@ async def run_auditor_pass1_grounding(
         chart_start_date=chart_start_date,
         chart_end_date=chart_end_date,
         inflection_dates=inflection_dates,
+        excluded_events=excluded_events,
+        is_subwindow_focus=is_subwindow_focus,
     )
     return await run_with_rate_limit_backoff(
         search_with_grounding,
@@ -200,6 +220,10 @@ async def run_auditor_pass2_structure(
     catalyst_output: CatalystLLMOutput | None = None,
     catalyst_grounding_summary: str | None = None,
     is_reinvestigation_audit: bool = False,
+    excluded_events: Sequence[str] | None = None,
+    is_subwindow_focus: bool = False,
+    chart_start_date: str | None = None,
+    chart_end_date: str | None = None,
 ) -> StructuredCallResult[AuditLLMOutput]:
     """Pass 2: GEMINI_PRO_MODEL로 재무 스냅샷·재료/악재 검색 결과를 대조 감사한다.
 
@@ -218,16 +242,32 @@ async def run_auditor_pass2_structure(
         if is_reinvestigation_audit
         else ""
     )
+    focus_note = (
+        f"\n[세부 집중 탐색 구간(ET)]\n{chart_start_date} ~ {chart_end_date} 구간의 추가 리스크·모순을 우선 감사하세요.\n"
+        if is_subwindow_focus and chart_start_date and chart_end_date
+        else ""
+    )
+    cleaned_excluded = [e.strip() for e in (excluded_events or []) if e and e.strip()][:15]
+    exclusion_block = (
+        "\n[이미 확보된 기존 이벤트 제외 목록 (Negative Context — 동일 사건 중복 추출 금지)]\n"
+        + "\n".join(f"- {item}" for item in cleaned_excluded)
+        + "\n위 기존 사건과 겹치는 리스크는 반복 추출하지 말고, 누락된 다른 날짜·공시·악재만 우선 추출하세요.\n"
+        if cleaned_excluded
+        else ""
+    )
 
     prompt = (
         f"[감사 대상 티커]\n{ticker}\n\n"
-        f"[정량 스냅샷 (결측치는 '데이터 확인 불가')]\n{quant_json}\n\n"
+        f"[정량 스냅샷 (결측치는 '데이터 확인 불가')]\n{quant_json}\n"
+        f"{focus_note}"
+        f"{exclusion_block}\n"
         f"{catalyst_block}\n\n"
         f"[악재·오버행 전용 Pass 1 검색 요약]\n{trimmed_risk_summary}\n\n"
         f"[수집된 근거 목록 — 외부 근거 리스크는 아래 evidence_id(G-* / N-*)만 인용 가능]\n"
-        f"{catalog.format_for_prompt(max_items=20)}\n"
+        f"{catalog.format_for_prompt(max_items=25)}\n"
         f"{reinvest_note}\n"
         "위 사실과 정량 지표만 근거로 AuditLLMOutput JSON을 생성하세요. "
+        "original_date는 후속 보도일이 아닌 최초 공시·발표일(ET, YYYY-MM-DD) 기준으로 기입하세요. "
         "summary_lines(최대 3줄), label, summary는 반드시 한국어로만 간결하게 작성하고 risks는 핵심 최대 4건으로 제한하세요."
     )
 
@@ -242,6 +282,7 @@ async def run_auditor_pass2_structure(
         system_instruction=AUDITOR_SYSTEM_INSTRUCTION,
         max_retries=1,
         thinking_level=AUDITOR_THINKING_LEVEL,
+        temperature=0.0,
     )
 
 

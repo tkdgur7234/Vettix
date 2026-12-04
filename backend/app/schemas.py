@@ -10,6 +10,7 @@ EventType = Literal["OFFICIAL", "ANALYST_MEDIA", "RUMOR_THEME", "OFFICIAL_RISK"]
 CatalystCategory = Literal["OFFICIAL", "ANALYST_MEDIA", "RUMOR_THEME"]
 RiskLevel = Literal["LOW", "MODERATE", "HIGH_RISK", "SPECULATIVE"]
 UnmappedReason = Literal["FUTURE_NON_TRADING_DAY", "OUT_OF_CHART_RANGE", "UNDATED"]
+AnalysisMode = Literal["default", "append", "refresh"]
 
 MISSING_VALUE_PROMPT_LABEL = "데이터 확인 불가"
 
@@ -188,6 +189,8 @@ class AnalysisResult(BaseModel):
     chart_events: list[ChartEvent]
     unmapped_evidences: list[UnmappedEvidence]
     reinvestigated: bool
+    cached: bool = False
+    analyzed_at: str | None = None
 
 
 class MetricsResponse(BaseModel):

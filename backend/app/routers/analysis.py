@@ -29,16 +29,33 @@ async def stream_analysis(
         default="",
         description="분석 대상 미국 상장 주식 티커 (NYSE/NASDAQ)",
     ),
+    mode: str = Query(
+        default="default",
+        description="분석 실행 모드 (default: 24시간 캐시 우선 | append: 누적 심화 탐색 | refresh: 캐시 무시 재분석)",
+    ),
+    start_date: str | None = Query(
+        default=None,
+        description="구간 집중 탐색 시작일 (YYYY-MM-DD, 최근 60거래일 범위 내)",
+    ),
+    end_date: str | None = Query(
+        default=None,
+        description="구간 집중 탐색 종료일 (YYYY-MM-DD, 최근 60거래일 범위 내)",
+    ),
 ) -> StreamingResponse:
-    """브라우저 EventSource 호환 SSE 스트림으로 멀티 에이전트 분석을 실시간 전송한다.
+    """브라우저 EventSource 호환 SSE 스트리밍으로 멀티 에이전트 분석을 실시간 전송한다.
 
-    InvalidTickerError를 포함한 모든 예외 시 HTTP 200 스트림 내에서
+    InvalidTickerError 및 파라미터 오류를 포함한 모든 예외 시 HTTP 200 스트림 내에서
     event: error({"code", "message"})를 전송한 뒤 안전 종료한다.
     """
 
     async def event_generator() -> AsyncGenerator[str, None]:
         try:
-            async for event_obj in analyze_ticker_stream(ticker):
+            async for event_obj in analyze_ticker_stream(
+                ticker,
+                mode=mode,
+                start_date=start_date,
+                end_date=end_date,
+            ):
                 event_name = str(event_obj.get("event", "progress"))
                 raw_data = event_obj.get("data")
                 payload = raw_data if isinstance(raw_data, dict) else {"message": str(raw_data)}

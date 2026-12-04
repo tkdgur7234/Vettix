@@ -353,6 +353,7 @@ class GeminiAgentClient:
         max_retries: int = 1,
         thinking_budget: int | None = None,
         thinking_level: str | None = None,
+        temperature: float = 0.0,
     ) -> StructuredCallResult[T]:
         """검색 도구 없이 response_schema 기반 Structured Output을 비동기 호출한다.
 
@@ -374,6 +375,7 @@ class GeminiAgentClient:
             config_kwargs: dict[str, Any] = {
                 "response_mime_type": "application/json",
                 "response_schema": response_schema,
+                "temperature": temperature,
             }
             if system_instruction:
                 config_kwargs["system_instruction"] = system_instruction

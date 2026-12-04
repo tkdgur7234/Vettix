@@ -43,8 +43,33 @@ class AgentLogRecord:
     created_at: str | None = None
 
 
+@dataclass(frozen=True)
+class StoredAuditRecord:
+    """stock_audits 테이블에서 조회한 저장 분석 레코드."""
+
+    analysis_id: str
+    ticker: str
+    peak_date: str | None
+    risk_level: str
+    reinvestigated: bool
+    report_json: str
+    created_at_iso: str
+
+
 def _utc_now_iso() -> str:
     return datetime.now(timezone.utc).isoformat()
+
+
+def _format_bq_timestamp_iso(value: Any) -> str:
+    """BigQuery TIMESTAMP/문자열 값을 UTC ISO-8601 문자열로 정규화한다."""
+    if isinstance(value, datetime):
+        dt = value.replace(tzinfo=timezone.utc) if value.tzinfo is None else value.astimezone(timezone.utc)
+        return dt.isoformat()
+    if value is not None:
+        cleaned = str(value).strip()
+        if cleaned:
+            return cleaned
+    return _utc_now_iso()
 
 
 class BigQueryRepository:
@@ -192,6 +217,113 @@ class BigQueryRepository:
                 )
             )
             raise MetricsQueryError(f"최근 감사 이력 조회 실패: {type(exc).__name__}: {exc}") from exc
+
+    def fetch_latest_cached_audit(
+        self,
+        ticker: str,
+        *,
+        ttl_hours: int = 24,
+    ) -> StoredAuditRecord | None:
+        """파라미터화 쿼리로 특정 티커의 최근 N시간(기본 24시간) 이내 최신 캐시 결과를 조회한다."""
+        normalized_ticker = ticker.strip().upper()
+        query = f"""
+            SELECT
+                analysis_id,
+                ticker,
+                peak_date,
+                risk_level,
+                reinvestigated,
+                report_json,
+                created_at
+            FROM `{self._stock_audits_table_id}`
+            WHERE ticker = @ticker
+              AND created_at >= TIMESTAMP_SUB(CURRENT_TIMESTAMP(), INTERVAL @ttl_hours HOUR)
+            ORDER BY created_at DESC
+            LIMIT 1
+        """
+        job_config = bigquery.QueryJobConfig(
+            query_parameters=[
+                bigquery.ScalarQueryParameter("ticker", "STRING", normalized_ticker),
+                bigquery.ScalarQueryParameter("ttl_hours", "INT64", int(ttl_hours)),
+            ]
+        )
+        try:
+            client = self._ensure_ready()
+            rows = client.query(
+                query,
+                job_config=job_config,
+                location=self._settings.bq_location,
+            ).result()
+            for row in rows:
+                return StoredAuditRecord(
+                    analysis_id=str(row["analysis_id"]),
+                    ticker=str(row["ticker"]),
+                    peak_date=str(row["peak_date"]) if row["peak_date"] is not None else None,
+                    risk_level=str(row["risk_level"]),
+                    reinvestigated=bool(row["reinvestigated"]),
+                    report_json=str(row["report_json"]),
+                    created_at_iso=_format_bq_timestamp_iso(row["created_at"]),
+                )
+            return None
+        except Exception as exc:
+            logger.error(
+                format_log_error(
+                    "repository",
+                    "BigQueryCacheReadError",
+                    f"24시간 캐시 조회 실패(ticker={normalized_ticker}, ttl_hours={ttl_hours}): {type(exc).__name__}: {exc}",
+                )
+            )
+            return None
+
+    def fetch_latest_audit_by_ticker(self, ticker: str) -> StoredAuditRecord | None:
+        """파라미터화 쿼리로 특정 티커의 가장 최근 누적 기준 스냅샷을 조회한다."""
+        normalized_ticker = ticker.strip().upper()
+        query = f"""
+            SELECT
+                analysis_id,
+                ticker,
+                peak_date,
+                risk_level,
+                reinvestigated,
+                report_json,
+                created_at
+            FROM `{self._stock_audits_table_id}`
+            WHERE ticker = @ticker
+            ORDER BY created_at DESC
+            LIMIT 1
+        """
+        job_config = bigquery.QueryJobConfig(
+            query_parameters=[
+                bigquery.ScalarQueryParameter("ticker", "STRING", normalized_ticker),
+            ]
+        )
+        try:
+            client = self._ensure_ready()
+            rows = client.query(
+                query,
+                job_config=job_config,
+                location=self._settings.bq_location,
+            ).result()
+            for row in rows:
+                return StoredAuditRecord(
+                    analysis_id=str(row["analysis_id"]),
+                    ticker=str(row["ticker"]),
+                    peak_date=str(row["peak_date"]) if row["peak_date"] is not None else None,
+                    risk_level=str(row["risk_level"]),
+                    reinvestigated=bool(row["reinvestigated"]),
+                    report_json=str(row["report_json"]),
+                    created_at_iso=_format_bq_timestamp_iso(row["created_at"]),
+                )
+            return None
+        except Exception as exc:
+            logger.error(
+                format_log_error(
+                    "repository",
+                    "BigQueryCacheReadError",
+                    f"최신 누적 이력 조회 실패(ticker={normalized_ticker}): {type(exc).__name__}: {exc}",
+                )
+            )
+            return None
 
     def get_metrics(self, *, days_window: int = 30) -> MetricsResponse:
         """agent_logs(지연 시간·JSON 파싱 성공률)와 stock_audits.reinvestigated(재조사 비율)를 별도 집계한다."""

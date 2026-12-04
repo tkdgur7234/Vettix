@@ -47,14 +47,18 @@
       --tone-down: #BE123C;
       --tone-warn: #B45309;
       --tone-info: #1D4ED8;
-      --badge-official-bg: rgba(4, 120, 87, 0.10);
-      --badge-official-border: rgba(4, 120, 87, 0.30);
-      --badge-analyst-bg: rgba(29, 78, 216, 0.10);
-      --badge-analyst-border: rgba(29, 78, 216, 0.30);
+      --marker-official: #1D4ED8;
+      --marker-risk: #A21CAF;
+      --marker-analyst: #0E7490;
+      --marker-rumor: #B45309;
+      --badge-official-bg: rgba(29, 78, 216, 0.10);
+      --badge-official-border: rgba(29, 78, 216, 0.30);
+      --badge-analyst-bg: rgba(14, 116, 144, 0.10);
+      --badge-analyst-border: rgba(14, 116, 144, 0.30);
       --badge-rumor-bg: rgba(180, 83, 9, 0.10);
       --badge-rumor-border: rgba(180, 83, 9, 0.30);
-      --badge-risk-bg: rgba(190, 18, 60, 0.10);
-      --badge-risk-border: rgba(190, 18, 60, 0.30);
+      --badge-risk-bg: rgba(162, 28, 175, 0.10);
+      --badge-risk-border: rgba(162, 28, 175, 0.30);
       --badge-neutral-bg: rgba(107, 114, 128, 0.10);
       --badge-neutral-border: rgba(107, 114, 128, 0.30);
     }
@@ -80,14 +84,18 @@
       --tone-down: #FB7185;
       --tone-warn: #FBBF24;
       --tone-info: #60A5FA;
-      --badge-official-bg: rgba(52, 211, 153, 0.12);
-      --badge-official-border: rgba(52, 211, 153, 0.30);
-      --badge-analyst-bg: rgba(96, 165, 250, 0.12);
-      --badge-analyst-border: rgba(96, 165, 250, 0.30);
-      --badge-rumor-bg: rgba(251, 191, 36, 0.12);
-      --badge-rumor-border: rgba(251, 191, 36, 0.30);
-      --badge-risk-bg: rgba(251, 113, 133, 0.12);
-      --badge-risk-border: rgba(251, 113, 133, 0.30);
+      --marker-official: #3B82F6;
+      --marker-risk: #D946EF;
+      --marker-analyst: #06B6D4;
+      --marker-rumor: #F59E0B;
+      --badge-official-bg: rgba(59, 130, 246, 0.12);
+      --badge-official-border: rgba(59, 130, 246, 0.32);
+      --badge-analyst-bg: rgba(6, 182, 212, 0.12);
+      --badge-analyst-border: rgba(6, 182, 212, 0.32);
+      --badge-rumor-bg: rgba(245, 158, 11, 0.12);
+      --badge-rumor-border: rgba(245, 158, 11, 0.32);
+      --badge-risk-bg: rgba(217, 70, 239, 0.12);
+      --badge-risk-border: rgba(217, 70, 239, 0.32);
       --badge-neutral-bg: rgba(139, 148, 158, 0.14);
       --badge-neutral-border: rgba(139, 148, 158, 0.30);
     }
@@ -137,22 +145,22 @@
     .badge-official {
       background-color: var(--badge-official-bg);
       border-color: var(--badge-official-border);
-      color: var(--tone-up);
+      color: var(--marker-official);
     }
     .badge-analyst {
       background-color: var(--badge-analyst-bg);
       border-color: var(--badge-analyst-border);
-      color: var(--tone-info);
+      color: var(--marker-analyst);
     }
     .badge-rumor {
       background-color: var(--badge-rumor-bg);
       border-color: var(--badge-rumor-border);
-      color: var(--tone-warn);
+      color: var(--marker-rumor);
     }
     .badge-risk {
       background-color: var(--badge-risk-bg);
       border-color: var(--badge-risk-border);
-      color: var(--tone-down);
+      color: var(--marker-risk);
     }
     .badge-neutral {
       background-color: var(--badge-neutral-bg);
@@ -484,8 +492,26 @@
           <span id="active-peak-date-badge" class="text-xs px-2 py-0.5 rounded-md surface-subtle text-muted tabular-nums"></span>
           <span id="active-risk-badge" class="hidden text-xs font-semibold px-2.5 py-0.5 rounded-md border"></span>
           <span id="active-reinvest-badge" class="hidden text-xs font-medium px-2 py-0.5 rounded-md surface-subtle text-secondary"></span>
+          <span id="active-cache-badge" class="hidden text-xs font-medium px-2 py-0.5 rounded-md surface-subtle text-secondary tabular-nums"></span>
+          <span class="text-[11px] text-muted">실시간 웹 검색 기반 주요 재료 요약</span>
         </div>
-        <span id="summary-meta-text" class="text-xs text-muted tabular-nums"></span>
+        <div class="flex flex-wrap items-center gap-2">
+          <span id="summary-meta-text" class="text-xs text-muted tabular-nums"></span>
+          <button
+            id="btn-append-analyze"
+            type="button"
+            class="hidden h-7 px-2.5 rounded-md text-xs font-medium border hairline-divider text-primary hover:bg-[var(--bg-subtle)] transition whitespace-nowrap disabled:opacity-40 disabled:cursor-not-allowed"
+          >
+            + 재료 추가 탐색(누적)
+          </button>
+          <button
+            id="btn-refresh-analyze"
+            type="button"
+            class="hidden h-7 px-2.5 rounded-md text-xs font-medium border hairline-divider text-secondary hover:bg-[var(--bg-subtle)] transition whitespace-nowrap disabled:opacity-40 disabled:cursor-not-allowed"
+          >
+            새로 분석
+          </button>
+        </div>
       </div>
 
       <!-- Responsive 50:50 Split Grid -->
@@ -506,10 +532,51 @@
                 >
                   최근 60거래일 보기
                 </button>
+                <button
+                  id="range-toggle-btn"
+                  type="button"
+                  aria-expanded="false"
+                  class="px-2 py-0.5 rounded-md surface-subtle hover:bg-[var(--bg-hover)] text-[11px] font-medium text-primary transition"
+                >
+                  구간 집중 탐색
+                </button>
               </div>
               <span id="chart-marker-hint" class="text-[11px] text-muted">
                 분석 완료 후 마커를 클릭하면 우측 상세 카드로 이동합니다.
               </span>
+            </div>
+
+            <!-- Collapsible 60-Trading-Day Sub-Window Focus Search Bar -->
+            <div id="range-search-panel" class="hidden rounded-md surface-subtle p-2.5 space-y-2">
+              <form id="range-search-form" class="flex flex-wrap items-end gap-2" novalidate>
+                <div class="flex flex-col gap-1">
+                  <label for="range-start-input" class="text-[11px] text-muted">시작일 (ET)</label>
+                  <input
+                    id="range-start-input"
+                    type="date"
+                    class="h-8 rounded-md px-2 text-xs tabular-nums border hairline-divider"
+                    style="background-color: var(--bg-surface); color: var(--text-primary);"
+                  />
+                </div>
+                <div class="flex flex-col gap-1">
+                  <label for="range-end-input" class="text-[11px] text-muted">종료일 (ET)</label>
+                  <input
+                    id="range-end-input"
+                    type="date"
+                    class="h-8 rounded-md px-2 text-xs tabular-nums border hairline-divider"
+                    style="background-color: var(--bg-surface); color: var(--text-primary);"
+                  />
+                </div>
+                <button
+                  id="range-search-submit-btn"
+                  type="submit"
+                  class="btn-primary h-8 px-3 rounded-md text-xs font-semibold transition whitespace-nowrap disabled:opacity-40 disabled:cursor-not-allowed"
+                >
+                  구간 누적 탐색
+                </button>
+                <span id="range-bounds-label" class="text-[11px] text-muted tabular-nums ml-auto"></span>
+              </form>
+              <p id="range-validation-msg" class="hidden text-[11px] tone-down" role="alert"></p>
             </div>
 
             <!-- Interactive Marker Filter Toggle Bar (4 types) -->
@@ -766,7 +833,7 @@
         catalyst_structure: "auditor_review",
       };
 
-      // Muted candles + high-contrast calm markers per Light/Dark theme
+      // Muted candles + high-contrast calm markers per Light/Dark theme (all markers size: 2)
       const THEME_PALETTE = {
         light: {
           chartBg: "#FFFFFF",
@@ -774,16 +841,16 @@
           chartGrid: "#F1F5F9",
           chartBorder: "#E5E7EB",
           crosshair: "#9CA3AF",
-          upColor: "#3B9B7E",
-          upWick: "#2D8268",
-          downColor: "#D46A6A",
-          downWick: "#B95050",
-          volUp: "rgba(59, 155, 126, 0.22)",
-          volDown: "rgba(212, 106, 106, 0.22)",
+          upColor: "#5B9A8B",
+          upWick: "#4A8375",
+          downColor: "#C97A7E",
+          downWick: "#B26367",
+          volUp: "rgba(91, 154, 139, 0.20)",
+          volDown: "rgba(201, 122, 126, 0.20)",
           markers: {
-            OFFICIAL: "#047857",
-            OFFICIAL_RISK: "#BE123C",
-            ANALYST_MEDIA: "#1D4ED8",
+            OFFICIAL: "#1D4ED8",
+            OFFICIAL_RISK: "#A21CAF",
+            ANALYST_MEDIA: "#0E7490",
             RUMOR_THEME: "#B45309",
           },
         },
@@ -793,17 +860,17 @@
           chartGrid: "#1B222D",
           chartBorder: "#232A36",
           crosshair: "#4B5563",
-          upColor: "#2B7A69",
-          upWick: "#369681",
-          downColor: "#A84A54",
-          downWick: "#C25964",
-          volUp: "rgba(43, 122, 105, 0.28)",
-          volDown: "rgba(168, 74, 84, 0.28)",
+          upColor: "#3A6F63",
+          upWick: "#498779",
+          downColor: "#8F4F56",
+          downWick: "#A86068",
+          volUp: "rgba(58, 111, 99, 0.24)",
+          volDown: "rgba(143, 79, 86, 0.24)",
           markers: {
-            OFFICIAL: "#34D399",
-            OFFICIAL_RISK: "#FB7185",
-            ANALYST_MEDIA: "#60A5FA",
-            RUMOR_THEME: "#FBBF24",
+            OFFICIAL: "#3B82F6",
+            OFFICIAL_RISK: "#D946EF",
+            ANALYST_MEDIA: "#06B6D4",
+            RUMOR_THEME: "#F59E0B",
           },
         },
       };
@@ -904,6 +971,9 @@
         chartResizeObserver: null,
         normalizedBars: [],
         candleCount: 0,
+        window60Start: "",
+        window60End: "",
+        lastStreamOptions: { mode: "default", startDate: "", endDate: "" },
         rawChartEvents: [],
         markerFilters: {
           OFFICIAL: true,
@@ -950,6 +1020,9 @@
         activePeakDateBadge: document.getElementById("active-peak-date-badge"),
         activeRiskBadge: document.getElementById("active-risk-badge"),
         activeReinvestBadge: document.getElementById("active-reinvest-badge"),
+        activeCacheBadge: document.getElementById("active-cache-badge"),
+        btnAppendAnalyze: document.getElementById("btn-append-analyze"),
+        btnRefreshAnalyze: document.getElementById("btn-refresh-analyze"),
         summaryMetaText: document.getElementById("summary-meta-text"),
 
         metricPriceChange: document.getElementById("metric-price-change"),
@@ -963,6 +1036,14 @@
         chartFallbackNotice: document.getElementById("chart-fallback-notice"),
         chartMarkerHint: document.getElementById("chart-marker-hint"),
         chartReset60dBtn: document.getElementById("chart-reset-60d-btn"),
+        rangeToggleBtn: document.getElementById("range-toggle-btn"),
+        rangeSearchPanel: document.getElementById("range-search-panel"),
+        rangeSearchForm: document.getElementById("range-search-form"),
+        rangeStartInput: document.getElementById("range-start-input"),
+        rangeEndInput: document.getElementById("range-end-input"),
+        rangeSearchSubmitBtn: document.getElementById("range-search-submit-btn"),
+        rangeBoundsLabel: document.getElementById("range-bounds-label"),
+        rangeValidationMsg: document.getElementById("range-validation-msg"),
 
         summaryStatusNote: document.getElementById("summary-status-note"),
         summaryLinesList: document.getElementById("summary-lines-list"),
@@ -1321,12 +1402,19 @@
         state.activeTicker = "";
         state.normalizedBars = [];
         state.candleCount = 0;
+        state.window60Start = "";
+        state.window60End = "";
+        state.lastStreamOptions = { mode: "default", startDate: "", endDate: "" };
         state.rawChartEvents = [];
         state.eventsById.clear();
         state.eventsBySnappedDate.clear();
         state.pageState = "INITIAL";
         state.analysisState = "IDLE";
         setValidationNotice("");
+        el.rangeValidationMsg.textContent = "";
+        el.rangeValidationMsg.classList.add("hidden");
+        el.rangeSearchPanel.classList.add("hidden");
+        el.rangeToggleBtn.setAttribute("aria-expanded", "false");
         el.headerTickerInput.value = "";
         el.homeTickerInput.value = "";
         syncVisibility();
@@ -1352,11 +1440,19 @@
         el.workspaceContainer.classList.toggle("hidden", p !== "ACTIVE");
 
         if (p === "ACTIVE") {
-          el.analysisStateLoading.classList.toggle("hidden", a !== "ANALYZING_SSE");
-          el.analysisStateError.classList.toggle("hidden", a !== "STAGE2_ERROR");
+          const isAnalyzing = a === "ANALYZING_SSE";
           const showResult = a === "COMPLETED" || a === "EMPTY_EVIDENCE";
+
+          el.analysisStateLoading.classList.toggle("hidden", !isAnalyzing);
+          el.analysisStateError.classList.toggle("hidden", a !== "STAGE2_ERROR");
           el.analysisStateResult.classList.toggle("hidden", !showResult);
           el.emptyEvidenceBanner.classList.toggle("hidden", a !== "EMPTY_EVIDENCE");
+
+          el.btnAppendAnalyze.classList.toggle("hidden", !showResult && !isAnalyzing);
+          el.btnRefreshAnalyze.classList.toggle("hidden", !showResult && !isAnalyzing);
+          el.btnAppendAnalyze.disabled = isAnalyzing;
+          el.btnRefreshAnalyze.disabled = isAnalyzing;
+          el.rangeSearchSubmitBtn.disabled = isAnalyzing;
 
           if (state.chart) {
             requestAnimationFrame(() => {
@@ -1460,6 +1556,8 @@
         el.activeRiskBadge.textContent = "";
         el.activeReinvestBadge.classList.add("hidden");
         el.activeReinvestBadge.textContent = "";
+        el.activeCacheBadge.classList.add("hidden");
+        el.activeCacheBadge.textContent = "";
         el.summaryMetaText.textContent = "";
         el.summaryStatusNote.textContent = "2단계 분석 진행 중";
         el.summaryLinesList.replaceChildren(
@@ -1670,6 +1768,26 @@
         volumeSeries.setData(volumeData);
         state.normalizedBars = normalizedBars;
         state.candleCount = candleData.length;
+        if (normalizedBars.length > 0) {
+          const winStartIdx = Math.max(0, normalizedBars.length - 60);
+          state.window60Start = normalizedBars[winStartIdx].time;
+          state.window60End = normalizedBars[normalizedBars.length - 1].time;
+          el.rangeStartInput.min = state.window60Start;
+          el.rangeStartInput.max = state.window60End;
+          el.rangeEndInput.min = state.window60Start;
+          el.rangeEndInput.max = state.window60End;
+          el.rangeStartInput.value = state.window60Start;
+          el.rangeEndInput.value = state.window60End;
+          el.rangeBoundsLabel.textContent =
+            "60거래일 허용 구간: " + state.window60Start + " ~ " + state.window60End;
+        } else {
+          state.window60Start = "";
+          state.window60End = "";
+          el.rangeBoundsLabel.textContent = "";
+        }
+        el.rangeValidationMsg.textContent = "";
+        el.rangeValidationMsg.classList.add("hidden");
+
         state.chart = chart;
         state.candlestickSeries = candlestickSeries;
         state.volumeSeries = volumeSeries;
@@ -1769,6 +1887,7 @@
             position: meta.markerPosition,
             color: getMarkerColor(ev.event_type),
             shape: meta.markerShape,
+            size: 2,
             text: markerText,
           };
           if (id) {
@@ -2261,6 +2380,30 @@
         }
       }
 
+      function formatCacheStatusBadge(cached, analyzedAt) {
+        if (!analyzedAt) {
+          return cached ? "캐시됨 (24시간 이내)" : "방금 분석됨";
+        }
+        const parsed = new Date(analyzedAt);
+        if (Number.isNaN(parsed.getTime())) {
+          return cached ? "캐시됨 · " + analyzedAt : "분석 시각: " + analyzedAt;
+        }
+        const hh = String(parsed.getHours()).padStart(2, "0");
+        const mm = String(parsed.getMinutes()).padStart(2, "0");
+        if (!cached) {
+          return "방금 분석됨 · " + hh + ":" + mm;
+        }
+        const diffMin = Math.max(0, Math.floor((Date.now() - parsed.getTime()) / 60000));
+        if (diffMin < 1) {
+          return "캐시됨 · 방금 전 분석";
+        }
+        if (diffMin < 60) {
+          return "캐시됨 · " + diffMin + "분 전 분석";
+        }
+        const diffHours = Math.floor(diffMin / 60);
+        return "캐시됨 · " + diffHours + "시간 전 분석";
+      }
+
       function applyAnalysisResult(result) {
         const riskLevel = result && typeof result.risk_level === "string" ? result.risk_level : "SPECULATIVE";
         const riskStyle = RISK_LEVEL_STYLE[riskLevel] || RISK_LEVEL_STYLE.SPECULATIVE;
@@ -2272,6 +2415,11 @@
           ? "동적 재조사 1회 수행됨"
           : "1차 감사 완료";
         el.activeReinvestBadge.classList.remove("hidden");
+
+        const isCached = Boolean(result && result.cached);
+        const analyzedAt = result && typeof result.analyzed_at === "string" ? result.analyzed_at : "";
+        el.activeCacheBadge.textContent = formatCacheStatusBadge(isCached, analyzedAt);
+        el.activeCacheBadge.classList.remove("hidden");
 
         // Store raw events and overlay sorted/filtered markers on Stage 1 chart
         state.rawChartEvents = result && Array.isArray(result.chart_events) ? result.chart_events : [];
@@ -2433,14 +2581,31 @@
         }
       }
 
-      function startStage2AnalysisStream(ticker, seq) {
+      function startStage2AnalysisStream(ticker, seq, options) {
         closeActiveEventSource();
+        const opts = options && typeof options === "object" ? options : {};
+        const mode = opts.mode === "append" || opts.mode === "refresh" ? opts.mode : "default";
+        const startDate = typeof opts.startDate === "string" ? opts.startDate.trim() : "";
+        const endDate = typeof opts.endDate === "string" ? opts.endDate.trim() : "";
+        state.lastStreamOptions = { mode: mode, startDate: startDate, endDate: endDate };
+
         state.pageState = "ACTIVE";
         state.analysisState = "ANALYZING_SSE";
         resetProgressStepper();
         syncVisibility();
 
-        const streamUrl = "/api/v1/analyze/stream?ticker=" + encodeURIComponent(ticker);
+        const params = new URLSearchParams();
+        params.set("ticker", ticker);
+        if (mode !== "default") {
+          params.set("mode", mode);
+        }
+        if (startDate) {
+          params.set("start_date", startDate);
+        }
+        if (endDate) {
+          params.set("end_date", endDate);
+        }
+        const streamUrl = "/api/v1/analyze/stream?" + params.toString();
         const es = new EventSource(streamUrl);
         state.activeEventSource = es;
 
@@ -2698,7 +2863,73 @@
             "2단계 멀티 에이전트 팩트체크를 다시 요청하고 있습니다..."
           )
         );
-        startStage2AnalysisStream(state.activeTicker, state.requestSeq);
+        startStage2AnalysisStream(state.activeTicker, state.requestSeq, state.lastStreamOptions);
+      }
+
+      function handleAppendAnalyze() {
+        if (!state.activeTicker || state.analysisState === "ANALYZING_SSE") {
+          return;
+        }
+        closeActiveEventSource();
+        state.requestSeq += 1;
+        startStage2AnalysisStream(state.activeTicker, state.requestSeq, { mode: "append" });
+      }
+
+      function handleRefreshAnalyze() {
+        if (!state.activeTicker || state.analysisState === "ANALYZING_SSE") {
+          return;
+        }
+        closeActiveEventSource();
+        state.requestSeq += 1;
+        startStage2AnalysisStream(state.activeTicker, state.requestSeq, { mode: "refresh" });
+      }
+
+      function toggleRangePanel() {
+        const willOpen = el.rangeSearchPanel.classList.contains("hidden");
+        el.rangeSearchPanel.classList.toggle("hidden", !willOpen);
+        el.rangeToggleBtn.setAttribute("aria-expanded", willOpen ? "true" : "false");
+        if (!willOpen) {
+          el.rangeValidationMsg.textContent = "";
+          el.rangeValidationMsg.classList.add("hidden");
+        }
+      }
+
+      function handleRangeSearchSubmit(event) {
+        event.preventDefault();
+        if (!state.activeTicker || state.analysisState === "ANALYZING_SSE") {
+          return;
+        }
+        const startVal = String(el.rangeStartInput.value || "").trim();
+        const endVal = String(el.rangeEndInput.value || "").trim();
+        if (!ISO_DATE_RE.test(startVal) || !ISO_DATE_RE.test(endVal)) {
+          el.rangeValidationMsg.textContent = "시작일과 종료일을 YYYY-MM-DD 형식으로 모두 선택해 주세요.";
+          el.rangeValidationMsg.classList.remove("hidden");
+          return;
+        }
+        if (startVal > endVal) {
+          el.rangeValidationMsg.textContent = "시작일은 종료일보다 늦을 수 없습니다.";
+          el.rangeValidationMsg.classList.remove("hidden");
+          return;
+        }
+        if (
+          state.window60Start &&
+          state.window60End &&
+          (startVal < state.window60Start || endVal > state.window60End)
+        ) {
+          el.rangeValidationMsg.textContent =
+            "최근 60거래일 범위(" + state.window60Start + " ~ " + state.window60End + ") 안에서만 탐색할 수 있습니다.";
+          el.rangeValidationMsg.classList.remove("hidden");
+          return;
+        }
+        el.rangeValidationMsg.textContent = "";
+        el.rangeValidationMsg.classList.add("hidden");
+        closeActiveEventSource();
+        state.requestSeq += 1;
+        startStage2AnalysisStream(state.activeTicker, state.requestSeq, {
+          mode: "append",
+          startDate: startVal,
+          endDate: endVal,
+        });
       }
 
       function toggleMetricsPanel() {
@@ -2716,6 +2947,10 @@
       el.headerSearchForm.addEventListener("submit", handleHeaderSearchSubmit);
       el.stage1RetryBtn.addEventListener("click", handleRetryStage1);
       el.stage2RetryBtn.addEventListener("click", handleRetryStage2Only);
+      el.btnAppendAnalyze.addEventListener("click", handleAppendAnalyze);
+      el.btnRefreshAnalyze.addEventListener("click", handleRefreshAnalyze);
+      el.rangeToggleBtn.addEventListener("click", toggleRangePanel);
+      el.rangeSearchForm.addEventListener("submit", handleRangeSearchSubmit);
       el.chartReset60dBtn.addEventListener("click", resetChartToRecent60Days);
 
       el.themeToggleBtn.addEventListener("click", () => {
