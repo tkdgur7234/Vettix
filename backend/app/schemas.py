@@ -11,6 +11,7 @@ CatalystCategory = Literal["OFFICIAL", "ANALYST_MEDIA", "RUMOR_THEME"]
 RiskLevel = Literal["LOW", "MODERATE", "HIGH_RISK", "SPECULATIVE"]
 UnmappedReason = Literal["FUTURE_NON_TRADING_DAY", "OUT_OF_CHART_RANGE", "UNDATED"]
 AnalysisMode = Literal["default", "append", "refresh"]
+TrendingSource = Literal["screener", "fallback"]
 
 MISSING_VALUE_PROMPT_LABEL = "데이터 확인 불가"
 
@@ -70,6 +71,23 @@ class ChartResponse(BaseModel):
     ohlcv: list[OHLCVBar]
     quant_snapshot: QuantSnapshot
     ticker_news: list[TickerNewsItem]
+
+
+class TrendingTickerItem(BaseModel):
+    """GET /api/v1/chart/trending 주간 거래량 상위 개별 종목 항목."""
+
+    symbol: str
+    name: str
+    weekly_volume: int | None = None
+    change_pct: float | None = None
+
+
+class TrendingResponse(BaseModel):
+    """GET /api/v1/chart/trending 홈 롤링 배너 응답 계약."""
+
+    source: TrendingSource
+    items: list[TrendingTickerItem]
+    cached_at: str | None = None
 
 
 class RawEventInput(BaseModel):
