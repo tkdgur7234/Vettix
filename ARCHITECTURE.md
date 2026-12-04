@@ -47,7 +47,7 @@ Vettix/
 │   │   │   ├── auditor.py         # Risk & Fact Auditor (Pro) + Python URL 교차 검증
 │   │   │   └── orchestrator.py    # 파이프라인 제어, 최대 1회 재조사 루프, SSE 제너레이터, CLI 진입점
 │   │   └── routers/
-│   │       ├── chart.py           # GET /api/v1/chart/{ticker} (1단계 렌더링용 즉시 응답)
+│   │       ├── chart.py           # GET /api/v1/chart/trending (Top 10) & GET /api/v1/chart/{ticker} (1단계 렌더링용 즉시 응답)
 │   │       ├── analysis.py        # GET /api/v1/analyze/stream?ticker=... (SSE 2단계 분석 스트림)
 │   │       └── metrics.py         # GET /api/v1/metrics (에이전트 성능 로그 집계)
 │   └── scripts/
@@ -72,18 +72,20 @@ Vettix/
 
 ## 4. 핵심 API 및 데이터 계약
 1. **`GET /` (정적 웹 UI):** `frontend/index.html` 반환.
-2. **`GET /api/v1/chart/{ticker}` (1단계 즉시 응답):**
+2. **`GET /api/v1/chart/trending` (홈 거래량 상위 Top 10):**
+   - `yf.screen("most_actives")`에서 미국 상장 개별 주식(`quoteType == "EQUITY"`, NYSE/NASDAQ)을 필터링해 최근 5거래일(`period="5d"`) 거래량 합산 상위 10개(`symbol`, `name`, `weekly_volume`, `change_pct`)를 반환한다(1시간 서버 인메모리 캐시). 실패 시 `[yfinance_tool] [TrendingFetchError]` 로깅 후 `source: "fallback"`과 기본 티커 목록을 반환한다.
+3. **`GET /api/v1/chart/{ticker}` (1단계 즉시 응답):**
    - 성공(200): `{ "ticker", "ohlcv": [{"time": "YYYY-MM-DD", "open", "high", "low", "close", "volume"}], "quant_snapshot": {...}, "ticker_news": [...] }`
    - 실패(400): `{ "code": "INVALID_TICKER", "message": "..." }`
-3. **`GET /api/v1/analyze/stream?ticker={ticker}&mode={default|append|refresh}&start_date={YYYY-MM-DD}&end_date={YYYY-MM-DD}` (2단계 SSE — 브라우저 `EventSource` 호환):**
+4. **`GET /api/v1/analyze/stream?ticker={ticker}&mode={default|append|refresh}&start_date={YYYY-MM-DD}&end_date={YYYY-MM-DD}` (2단계 SSE — 브라우저 `EventSource` 호환):**
    - `mode`: `default`(24시간 BigQuery 캐시 우선), `append`(기존 결과 제외 목록 기반 누적 추가 탐색 및 URL 비의존 병합), `refresh`(캐시 무시 재분석). `start_date`/`end_date`는 60거래일 범위 내 세부 구간 집중 탐색용 선택 파라미터(`append`와 함께 동작).
    - `event: progress` → `{"step": "...", "message": "..."}`
    - `event: result` → `{"ticker", "risk_level": "LOW|MODERATE|HIGH_RISK|SPECULATIVE", "summary_lines": [...], "catalysts": [...], "risks": [...], "chart_events": [...], "unmapped_evidences": [...], "reinvestigated": bool, "cached": bool, "analyzed_at": "ISO-8601 | null"}` (`unmapped_evidences` 항목은 `reason`: `FUTURE_NON_TRADING_DAY` | `OUT_OF_CHART_RANGE` | `UNDATED`로 분리)
    - `event: error` → `{"code": "...", "message": "..."}` (`INVALID_TICKER`, `INVALID_PARAMETERS` 발생 시에도 브라우저 `EventSource` 호환을 위해 HTTP 200 SSE `event: error` 전송 후 스트림 종료)
-4. **`chart_events` 항목 필수 필드 (시간 오름차순 정렬 필수):**
+5. **`chart_events` 항목 필수 필드 (시간 오름차순 정렬 필수):**
    - `event_id` (`str`, 마커↔우측/하단 상세 카드 1:1 매칭용 고유 식별자), `snapped_date` (`"YYYY-MM-DD"`), `original_date` (`"YYYY-MM-DD"`), `is_non_trading_day` (`bool`), `non_trading_note` (`str | null`, 예: `"주말/비거래일 발생 → 직후 거래일 표기"`), `event_type` (`OFFICIAL` | `ANALYST_MEDIA` | `RUMOR_THEME` | `OFFICIAL_RISK`), `label` (`str`), `url` (`str`).
-   - 마커 색상·크기 매핑 (`size: 2`, 저채도 캔들과 분리된 고대비 색상): `OFFICIAL`=진한 파랑(`deep_blue`), `ANALYST_MEDIA`=청록(`teal`), `RUMOR_THEME`=진한 황토(`ochre`), `OFFICIAL_RISK`=진한 자주/마젠타(`magenta`).
-5. **`GET /api/v1/metrics`:** `agent_logs`에서 모델별 평균 지연 시간·JSON 파싱 성공률을 집계하고, 재조사 비율(`reinvestigation_rate`)은 `stock_audits.reinvestigated`에서 별도 집계하여 반환.
+   - 마커 색상·크기 매핑 (기본 `size: 1`, 카드 역추적 강조 시 `size: 2` + `★` 접두, 저채도 캔들과 분리된 고대비 색상): `OFFICIAL`=진한 파랑(`deep_blue`), `ANALYST_MEDIA`=청록(`teal`), `RUMOR_THEME`=진한 황토(`ochre`), `OFFICIAL_RISK`=진한 자주/마젠타(`magenta`).
+6. **`GET /api/v1/metrics`:** `agent_logs`에서 모델별 평균 지연 시간·JSON 파싱 성공률을 집계하고, 재조사 비율(`reinvestigation_rate`)은 `stock_audits.reinvestigated`에서 별도 집계하여 반환.
 
 ---
 

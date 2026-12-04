@@ -30,6 +30,8 @@ from backend.app.schemas import (
     RawEventInput,
     SnapEventsResult,
     TickerNewsItem,
+    TrendingResponse,
+    TrendingTickerItem,
     UnmappedEvidence,
 )
 
@@ -41,10 +43,28 @@ TARGET_TRADING_DAYS = 60
 CHART_HISTORY_PERIOD = "2y"
 CHART_CACHE_TTL_SEC = 60.0
 CHART_CACHE_MAX_SIZE = 64
+TRENDING_CACHE_TTL_SEC = 3600.0
+TRENDING_SCREENER_COUNT = 50
+TRENDING_MAX_CANDIDATES = 25
 NON_TRADING_NOTE = "주말/비거래일 발생 → 직후 거래일 표기"
 
 _CHART_CACHE_LOCK = threading.Lock()
 _CHART_CACHE: dict[str, tuple[float, ChartResponse]] = {}
+_TRENDING_CACHE_LOCK = threading.Lock()
+_TRENDING_CACHE: tuple[float, TrendingResponse] | None = None
+
+FALLBACK_TRENDING_TICKERS: tuple[tuple[str, str], ...] = (
+    ("NVDA", "NVIDIA Corporation"),
+    ("TSLA", "Tesla, Inc."),
+    ("AAPL", "Apple Inc."),
+    ("PLTR", "Palantir Technologies Inc."),
+    ("AMD", "Advanced Micro Devices, Inc."),
+    ("MSFT", "Microsoft Corporation"),
+    ("AMZN", "Amazon.com, Inc."),
+    ("META", "Meta Platforms, Inc."),
+    ("GOOGL", "Alphabet Inc."),
+    ("AVGO", "Broadcom Inc."),
+)
 
 INFLECTION_MIN_ABS_RETURN_PCT = 3.5
 INFLECTION_MIN_VOLUME_RATIO = 1.8
@@ -510,6 +530,169 @@ def fetch_chart_data(raw_ticker: str, *, use_cache: bool = True) -> ChartRespons
     if use_cache:
         _set_cached_chart_response(ticker, response)
     return response
+
+
+def _build_fallback_trending_response(top_n: int = 10) -> TrendingResponse:
+    """스크리너 조회 실패 시 합성 수치(0 등) 없이 기본 미국 주요 종목 목록만 반환한다."""
+    limit = max(1, top_n)
+    return TrendingResponse(
+        source="fallback",
+        items=[
+            TrendingTickerItem(
+                symbol=symbol,
+                name=name,
+                weekly_volume=None,
+                change_pct=None,
+            )
+            for symbol, name in FALLBACK_TRENDING_TICKERS[:limit]
+        ],
+        cached_at=None,
+    )
+
+
+def _extract_download_slice(df: pd.DataFrame, symbol: str, multi_symbol: bool) -> pd.DataFrame | None:
+    """yf.download 결과 DataFrame에서 단일 종목 슬라이스를 안전하게 추출한다."""
+    if df is None or not isinstance(df, pd.DataFrame) or df.empty:
+        return None
+    if isinstance(df.columns, pd.MultiIndex):
+        level0 = df.columns.get_level_values(0)
+        if symbol in level0:
+            sub = df[symbol]
+            return sub if isinstance(sub, pd.DataFrame) else None
+        level1 = df.columns.get_level_values(1) if df.columns.nlevels > 1 else []
+        if symbol in level1:
+            sub = df.xs(symbol, axis=1, level=1)
+            return sub if isinstance(sub, pd.DataFrame) else None
+        return None
+    if not multi_symbol:
+        return df
+    return None
+
+
+def fetch_trending_tickers(top_n: int = 10, *, use_cache: bool = True) -> TrendingResponse:
+    """yf.screen('most_actives') + 최근 5거래일 거래량 합산 상위 Top N 미국 개별 주식을 반환한다(1시간 캐시)."""
+    global _TRENDING_CACHE
+    limit = max(1, min(int(top_n), 20))
+    now_mono = time.monotonic()
+
+    if use_cache:
+        with _TRENDING_CACHE_LOCK:
+            if _TRENDING_CACHE is not None:
+                cached_at_mono, cached_resp = _TRENDING_CACHE
+                if (now_mono - cached_at_mono) <= TRENDING_CACHE_TTL_SEC:
+                    copied = cached_resp.model_copy(deep=True)
+                    copied.items = copied.items[:limit]
+                    return copied
+
+    try:
+        raw_screen = yf.screen("most_actives", count=TRENDING_SCREENER_COUNT)
+        raw_quotes = raw_screen.get("quotes", []) if isinstance(raw_screen, dict) else []
+        if not isinstance(raw_quotes, list) or not raw_quotes:
+            raise DataFetchError("most_actives 스크리너 응답이 비어 있습니다.")
+
+        candidates: list[tuple[str, dict[str, Any]]] = []
+        seen_symbols: set[str] = set()
+        now_ms = time.time() * 1000.0
+        min_listing_age_ms = 32.0 * 86400.0 * 1000.0
+
+        for quote in raw_quotes:
+            if not isinstance(quote, dict):
+                continue
+            qtype = str(quote.get("quoteType") or "").strip().upper()
+            exchange = str(quote.get("exchange") or "").strip().upper()
+            if qtype not in ALLOWED_QUOTE_TYPES or exchange not in ALLOWED_US_EXCHANGES:
+                continue
+
+            raw_sym = str(quote.get("symbol") or "").strip().upper()
+            if not raw_sym:
+                continue
+            try:
+                sym = normalize_and_prevalidate_ticker(raw_sym)
+            except InvalidTickerError:
+                continue
+
+            if sym in seen_symbols:
+                continue
+
+            first_trade_ms = _safe_float(quote.get("firstTradeDateMilliseconds"))
+            if first_trade_ms is not None and (now_ms - first_trade_ms) < min_listing_age_ms:
+                continue
+
+            seen_symbols.add(sym)
+            candidates.append((sym, quote))
+            if len(candidates) >= TRENDING_MAX_CANDIDATES:
+                break
+
+        if not candidates:
+            raise DataFetchError("most_actives 스크리너에서 조건을 충족하는 미국 상장 개별 주식이 없습니다.")
+
+        symbols = [sym for sym, _ in candidates]
+        history_df = yf.download(
+            symbols,
+            period="5d",
+            interval="1d",
+            auto_adjust=False,
+            group_by="ticker",
+            progress=False,
+            threads=True,
+        )
+        if history_df is None or not isinstance(history_df, pd.DataFrame) or history_df.empty:
+            raise DataFetchError("최근 5거래일 거래량 일봉 다운로드 결과가 비어 있습니다.")
+
+        ranked: list[TrendingTickerItem] = []
+        multi_symbol = len(symbols) > 1
+        for sym, quote in candidates:
+            sub = _extract_download_slice(history_df, sym, multi_symbol)
+            if sub is None or sub.empty or "Volume" not in sub.columns:
+                continue
+            vols = pd.to_numeric(sub["Volume"], errors="coerce").dropna()
+            if vols.empty:
+                continue
+            weekly_vol = int(round(float(vols.tail(5).sum())))
+            if weekly_vol <= 0:
+                continue
+
+            chg = _safe_float(quote.get("regularMarketChangePercent"))
+            if chg is None and "Close" in sub.columns:
+                closes = pd.to_numeric(sub["Close"], errors="coerce").dropna()
+                if len(closes) >= 2 and float(closes.iloc[-2]) != 0.0:
+                    chg = ((float(closes.iloc[-1]) - float(closes.iloc[-2])) / float(closes.iloc[-2])) * 100.0
+            change_pct = round(chg, 2) if chg is not None else None
+
+            display_name = str(
+                quote.get("shortName") or quote.get("longName") or quote.get("displayName") or sym
+            ).strip()
+            ranked.append(
+                TrendingTickerItem(
+                    symbol=sym,
+                    name=display_name or sym,
+                    weekly_volume=weekly_vol,
+                    change_pct=change_pct,
+                )
+            )
+
+        if not ranked:
+            raise DataFetchError("최근 5거래일 거래량을 합산할 수 있는 유효 종목이 없습니다.")
+
+        ranked.sort(key=lambda item: (item.weekly_volume or 0), reverse=True)
+        resp = TrendingResponse(
+            source="screener",
+            items=ranked[:limit],
+            cached_at=datetime.now(timezone.utc).isoformat(),
+        )
+        if use_cache:
+            with _TRENDING_CACHE_LOCK:
+                _TRENDING_CACHE = (time.monotonic(), resp.model_copy(deep=True))
+        return resp
+    except Exception as exc:
+        logger.error(
+            format_log_error(
+                "yfinance_tool",
+                "TrendingFetchError",
+                f"거래량 상위 Top {limit} 조회 실패: {type(exc).__name__}: {exc}",
+            )
+        )
+        return _build_fallback_trending_response(limit)
 
 
 def extract_chart_window_context(

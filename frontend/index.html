@@ -27,6 +27,7 @@
   <script src="https://unpkg.com/lightweight-charts@4.2.1/dist/lightweight-charts.standalone.production.js"></script>
   <style>
     :root {
+      color-scheme: light;
       --bg-page: #F7F8FA;
       --bg-surface: #FFFFFF;
       --bg-subtle: #F2F4F7;
@@ -35,7 +36,7 @@
       --border-strong: #D1D5DB;
       --text-primary: #111827;
       --text-secondary: #374151;
-      --text-muted: #6B7280;
+      --text-muted: #4B5563;
       --accent-verify: #047857;
       --accent-link: #1D4ED8;
       --highlight-ring: #1D4ED8;
@@ -43,6 +44,14 @@
       --btn-bg: #111827;
       --btn-hover: #1F2937;
       --btn-text: #FFFFFF;
+      --btn-append-bg: #DC2626;
+      --btn-append-hover: #B91C1C;
+      --btn-append-border: #B91C1C;
+      --btn-append-text: #FFFFFF;
+      --btn-refresh-bg: #1D4ED8;
+      --btn-refresh-hover: #1E40AF;
+      --btn-refresh-border: #1E40AF;
+      --btn-refresh-text: #FFFFFF;
       --tone-up: #047857;
       --tone-down: #BE123C;
       --tone-warn: #B45309;
@@ -59,11 +68,12 @@
       --badge-rumor-border: rgba(180, 83, 9, 0.30);
       --badge-risk-bg: rgba(162, 28, 175, 0.10);
       --badge-risk-border: rgba(162, 28, 175, 0.30);
-      --badge-neutral-bg: rgba(107, 114, 128, 0.10);
-      --badge-neutral-border: rgba(107, 114, 128, 0.30);
+      --badge-neutral-bg: rgba(75, 85, 99, 0.10);
+      --badge-neutral-border: rgba(75, 85, 99, 0.30);
     }
 
     html.dark {
+      color-scheme: dark;
       --bg-page: #0C0F14;
       --bg-surface: #131820;
       --bg-subtle: #181F2A;
@@ -71,8 +81,8 @@
       --border-hairline: #232A36;
       --border-strong: #303949;
       --text-primary: #E6EDF3;
-      --text-secondary: #C9D1D9;
-      --text-muted: #8B949E;
+      --text-secondary: #CBD5E1;
+      --text-muted: #9CA3AF;
       --accent-verify: #34D399;
       --accent-link: #60A5FA;
       --highlight-ring: #60A5FA;
@@ -80,6 +90,14 @@
       --btn-bg: #E6EDF3;
       --btn-hover: #FFFFFF;
       --btn-text: #0C0F14;
+      --btn-append-bg: #B91C1C;
+      --btn-append-hover: #DC2626;
+      --btn-append-border: #DC2626;
+      --btn-append-text: #FFFFFF;
+      --btn-refresh-bg: #1D4ED8;
+      --btn-refresh-hover: #2563EB;
+      --btn-refresh-border: #3B82F6;
+      --btn-refresh-text: #FFFFFF;
       --tone-up: #34D399;
       --tone-down: #FB7185;
       --tone-warn: #FBBF24;
@@ -88,16 +106,16 @@
       --marker-risk: #D946EF;
       --marker-analyst: #06B6D4;
       --marker-rumor: #F59E0B;
-      --badge-official-bg: rgba(59, 130, 246, 0.12);
-      --badge-official-border: rgba(59, 130, 246, 0.32);
-      --badge-analyst-bg: rgba(6, 182, 212, 0.12);
-      --badge-analyst-border: rgba(6, 182, 212, 0.32);
-      --badge-rumor-bg: rgba(245, 158, 11, 0.12);
-      --badge-rumor-border: rgba(245, 158, 11, 0.32);
-      --badge-risk-bg: rgba(217, 70, 239, 0.12);
-      --badge-risk-border: rgba(217, 70, 239, 0.32);
-      --badge-neutral-bg: rgba(139, 148, 158, 0.14);
-      --badge-neutral-border: rgba(139, 148, 158, 0.30);
+      --badge-official-bg: rgba(59, 130, 246, 0.14);
+      --badge-official-border: rgba(59, 130, 246, 0.36);
+      --badge-analyst-bg: rgba(6, 182, 212, 0.14);
+      --badge-analyst-border: rgba(6, 182, 212, 0.36);
+      --badge-rumor-bg: rgba(245, 158, 11, 0.14);
+      --badge-rumor-border: rgba(245, 158, 11, 0.36);
+      --badge-risk-bg: rgba(217, 70, 239, 0.14);
+      --badge-risk-border: rgba(217, 70, 239, 0.36);
+      --badge-neutral-bg: rgba(156, 163, 175, 0.16);
+      --badge-neutral-border: rgba(156, 163, 175, 0.34);
     }
 
     html {
@@ -140,6 +158,94 @@
     }
     .btn-primary:hover {
       background-color: var(--btn-hover);
+    }
+
+    .btn-append-red {
+      background-color: var(--btn-append-bg);
+      border-color: var(--btn-append-border);
+      color: var(--btn-append-text);
+    }
+    .btn-append-red:hover:not(:disabled) {
+      background-color: var(--btn-append-hover);
+    }
+
+    .btn-refresh-blue {
+      background-color: var(--btn-refresh-bg);
+      border-color: var(--btn-refresh-border);
+      color: var(--btn-refresh-text);
+    }
+    .btn-refresh-blue:hover:not(:disabled) {
+      background-color: var(--btn-refresh-hover);
+    }
+
+    /* Home Infinite Trending Marquee Banner */
+    .marquee-viewport {
+      overflow: hidden;
+      width: 100%;
+      padding: 4px 0;
+      -webkit-mask-image: linear-gradient(to right, transparent 0%, #000 8%, #000 92%, transparent 100%);
+      mask-image: linear-gradient(to right, transparent 0%, #000 8%, #000 92%, transparent 100%);
+    }
+
+    @keyframes vettix-marquee {
+      0% { transform: translate3d(0, 0, 0); }
+      100% { transform: translate3d(-50%, 0, 0); }
+    }
+
+    .marquee-track {
+      display: flex;
+      width: max-content;
+      align-items: center;
+      will-change: transform;
+    }
+
+    @media (prefers-reduced-motion: no-preference) {
+      .marquee-track {
+        animation: vettix-marquee 34s linear infinite;
+      }
+    }
+
+    @media (prefers-reduced-motion: reduce) {
+      .marquee-track {
+        animation: vettix-marquee 90s linear infinite;
+      }
+    }
+
+    .marquee-viewport:hover .marquee-track,
+    .marquee-viewport:focus-within .marquee-track,
+    .marquee-track.is-paused {
+      animation-play-state: paused;
+    }
+
+    .marquee-group {
+      display: flex;
+      align-items: center;
+      gap: 0.5rem;
+      padding-right: 0.5rem;
+      flex-shrink: 0;
+    }
+
+    .trending-chip {
+      cursor: pointer;
+      display: inline-flex;
+      align-items: center;
+      gap: 0.45rem;
+      padding: 0.375rem 0.7rem;
+      border-radius: 6px;
+      background-color: var(--bg-surface);
+      border: 1px solid var(--border-hairline);
+      color: var(--text-primary);
+      font-size: 0.75rem;
+      white-space: nowrap;
+      transition: background-color 0.15s ease, border-color 0.15s ease;
+    }
+    .trending-chip:hover {
+      background-color: var(--bg-subtle);
+      border-color: var(--border-strong);
+    }
+    .trending-chip:focus-visible {
+      outline: 2px solid var(--highlight-ring);
+      outline-offset: -2px;
     }
 
     .badge-official {
@@ -358,55 +464,95 @@
     ></div>
 
     <!-- STATE 1: INITIAL (HOME SCREEN) -->
-    <section id="state-initial" class="py-10 sm:py-16">
-      <div class="max-w-2xl mx-auto surface-card rounded-[10px] p-6 sm:p-10 space-y-6">
-        <div class="space-y-2.5 text-center">
-          <div class="inline-flex items-center gap-2 px-2.5 py-1 rounded-md surface-subtle text-[11px] font-medium text-muted tracking-wide uppercase">
-            <span class="w-1.5 h-1.5 rounded-full" style="background-color: var(--accent-verify);"></span>
-            NYSE · NASDAQ 재료 팩트체크 &amp; 리스크 감사
-          </div>
-          <h1 class="text-xl sm:text-2xl font-bold tracking-tight text-primary">
-            미국 급등주 재료의 실체와 재무·오버행 리스크를 교차 검증합니다
-          </h1>
-          <p class="text-xs sm:text-sm text-muted leading-relaxed">
-            티커를 입력하면 60거래일 일간 차트·핵심 재무 스냅샷을 즉시 띄우고, 멀티 에이전트가 공시·언론·루머 출처 URL과 미국 동부시간(ET) 발생일을 검증해 차트에 매핑합니다.
-          </p>
-        </div>
-
-        <form id="home-search-form" class="flex flex-col sm:flex-row items-stretch sm:items-center gap-2" novalidate>
-          <label for="home-ticker-input" class="sr-only">미국 주식 티커 입력</label>
-          <input
-            id="home-ticker-input"
-            type="text"
-            maxlength="15"
-            autocomplete="off"
-            spellcheck="false"
-            placeholder="미국 주식 티커 입력 (예: NVDA, TSLA, AAPL)"
-            class="flex-1 h-11 rounded-lg px-3.5 text-sm font-medium uppercase tracking-wide tabular-nums border hairline-divider focus:outline-none focus:border-emerald-600 dark:focus:border-emerald-400"
-            style="background-color: var(--bg-subtle); color: var(--text-primary);"
-          />
-          <button
-            id="home-search-submit-btn"
-            type="submit"
-            class="btn-primary h-11 px-6 rounded-lg text-sm font-semibold transition whitespace-nowrap"
+    <section id="state-initial" class="py-12 sm:py-20 flex flex-col items-center text-center space-y-6">
+      <div class="space-y-3 flex flex-col items-center">
+        <div class="inline-flex items-center gap-2.5">
+          <svg
+            width="32"
+            height="32"
+            viewBox="0 0 24 24"
+            fill="none"
+            aria-hidden="true"
+            class="shrink-0"
           >
-            팩트체크
-          </button>
-        </form>
-
-        <div class="flex flex-wrap items-center justify-center gap-1.5 pt-1">
-          <span class="text-xs text-muted mr-1">추천 티커</span>
-          <button type="button" data-quick-ticker="NVDA" class="quick-ticker-btn px-2.5 py-1 rounded-md surface-subtle hover:bg-[var(--bg-hover)] text-xs font-semibold text-primary tabular-nums transition">NVDA</button>
-          <button type="button" data-quick-ticker="TSLA" class="quick-ticker-btn px-2.5 py-1 rounded-md surface-subtle hover:bg-[var(--bg-hover)] text-xs font-semibold text-primary tabular-nums transition">TSLA</button>
-          <button type="button" data-quick-ticker="AAPL" class="quick-ticker-btn px-2.5 py-1 rounded-md surface-subtle hover:bg-[var(--bg-hover)] text-xs font-semibold text-primary tabular-nums transition">AAPL</button>
-          <button type="button" data-quick-ticker="PLTR" class="quick-ticker-btn px-2.5 py-1 rounded-md surface-subtle hover:bg-[var(--bg-hover)] text-xs font-semibold text-primary tabular-nums transition">PLTR</button>
-          <button type="button" data-quick-ticker="AMD" class="quick-ticker-btn px-2.5 py-1 rounded-md surface-subtle hover:bg-[var(--bg-hover)] text-xs font-semibold text-primary tabular-nums transition">AMD</button>
+            <rect
+              x="2"
+              y="2"
+              width="20"
+              height="20"
+              rx="5"
+              stroke="currentColor"
+              stroke-width="1.5"
+              style="color: var(--border-strong);"
+            />
+            <path
+              d="M6.5 9.5L10.8 15.8L16.8 8.2"
+              stroke="currentColor"
+              stroke-width="1.9"
+              stroke-linecap="round"
+              stroke-linejoin="round"
+              style="color: var(--text-primary);"
+            />
+            <circle
+              cx="17.2"
+              cy="7.8"
+              r="1.9"
+              style="fill: var(--accent-verify);"
+            />
+          </svg>
+          <span class="text-2xl sm:text-3xl font-bold tracking-tight text-primary">Vettix</span>
         </div>
-
-        <p class="text-[11px] text-muted text-center pt-2 border-t hairline-divider">
-          지원 대상: 미국 NYSE/NASDAQ 상장 일반 주식(최근 20거래일 이상) · 한국 주식(.KS/.KQ) 및 암호화폐(-USD) 제외
-        </p>
+        <h1 class="text-lg sm:text-xl font-semibold tracking-tight text-secondary">
+          미국 개별 주식 등락 재료 팩트체크
+        </h1>
       </div>
+
+      <form id="home-search-form" class="w-full max-w-lg mx-auto flex flex-col sm:flex-row items-stretch sm:items-center gap-2" novalidate>
+        <label for="home-ticker-input" class="sr-only">미국 주식 티커 입력</label>
+        <input
+          id="home-ticker-input"
+          type="text"
+          maxlength="15"
+          autocomplete="off"
+          spellcheck="false"
+          placeholder="티커 입력 (예: NVDA, TSLA, AAPL)"
+          class="flex-1 h-11 rounded-lg px-3.5 text-sm font-medium uppercase tracking-wide tabular-nums border hairline-divider focus:outline-none focus:border-emerald-600 dark:focus:border-emerald-400"
+          style="background-color: var(--bg-surface); color: var(--text-primary);"
+        />
+        <button
+          id="home-search-submit-btn"
+          type="submit"
+          class="btn-primary h-11 px-6 rounded-lg text-sm font-semibold transition whitespace-nowrap"
+        >
+          팩트체크
+        </button>
+      </form>
+
+      <!-- Trending Top 10 Infinite Rolling Marquee Banner -->
+      <section id="trending-banner-section" class="w-full max-w-2xl mx-auto pt-2 space-y-2 text-left" aria-label="추천 종목 배너">
+        <div class="flex items-center justify-between gap-2 px-1">
+          <div class="flex items-center gap-2">
+            <span class="w-1.5 h-1.5 rounded-full shrink-0" style="background-color: var(--accent-verify);"></span>
+            <span id="trending-banner-label" class="text-xs font-semibold text-secondary">
+              거래량 상위 종목 불러오는 중...
+            </span>
+          </div>
+          <button
+            id="marquee-pause-btn"
+            type="button"
+            class="px-2 py-0.5 rounded text-[11px] font-medium border hairline-divider text-muted hover:text-primary hover:bg-[var(--bg-subtle)] transition"
+          >
+            일시정지
+          </button>
+        </div>
+        <div id="trending-marquee-viewport" class="marquee-viewport">
+          <div id="trending-marquee-track" class="marquee-track"></div>
+        </div>
+      </section>
+
+      <p class="text-[11px] text-muted text-center max-w-lg mx-auto">
+        지원 대상: 미국 NYSE/NASDAQ 상장 일반 주식(최근 20거래일 이상) · 한국 주식(.KS/.KQ) 및 암호화폐(-USD) 제외
+      </p>
     </section>
 
     <!-- STATE 2: CHART LOADING -->
@@ -421,13 +567,13 @@
       <div class="grid grid-cols-1 lg:grid-cols-2 gap-5">
         <div class="space-y-3">
           <div class="h-[380px] rounded-lg skeleton-bar border hairline-divider"></div>
-          <div class="grid grid-cols-3 gap-2">
-            <div class="h-16 rounded-lg skeleton-bar border hairline-divider"></div>
-            <div class="h-16 rounded-lg skeleton-bar border hairline-divider"></div>
-            <div class="h-16 rounded-lg skeleton-bar border hairline-divider"></div>
-            <div class="h-16 rounded-lg skeleton-bar border hairline-divider"></div>
-            <div class="h-16 rounded-lg skeleton-bar border hairline-divider"></div>
-            <div class="h-16 rounded-lg skeleton-bar border hairline-divider"></div>
+          <div class="grid grid-cols-2 gap-1.5">
+            <div class="h-8 rounded-lg skeleton-bar border hairline-divider"></div>
+            <div class="h-8 rounded-lg skeleton-bar border hairline-divider"></div>
+            <div class="h-8 rounded-lg skeleton-bar border hairline-divider"></div>
+            <div class="h-8 rounded-lg skeleton-bar border hairline-divider"></div>
+            <div class="h-8 rounded-lg skeleton-bar border hairline-divider"></div>
+            <div class="h-8 rounded-lg skeleton-bar border hairline-divider"></div>
           </div>
         </div>
         <div class="space-y-3">
@@ -489,25 +635,22 @@
       <div class="surface-card rounded-lg px-4 py-3 flex flex-wrap items-center justify-between gap-2.5">
         <div class="flex flex-wrap items-center gap-2">
           <h2 id="active-ticker-heading" class="text-xl font-bold tracking-tight text-primary tabular-nums"></h2>
-          <span id="active-peak-date-badge" class="text-xs px-2 py-0.5 rounded-md surface-subtle text-muted tabular-nums"></span>
           <span id="active-risk-badge" class="hidden text-xs font-semibold px-2.5 py-0.5 rounded-md border"></span>
-          <span id="active-reinvest-badge" class="hidden text-xs font-medium px-2 py-0.5 rounded-md surface-subtle text-secondary"></span>
           <span id="active-cache-badge" class="hidden text-xs font-medium px-2 py-0.5 rounded-md surface-subtle text-secondary tabular-nums"></span>
-          <span class="text-[11px] text-muted">실시간 웹 검색 기반 주요 재료 요약</span>
         </div>
         <div class="flex flex-wrap items-center gap-2">
-          <span id="summary-meta-text" class="text-xs text-muted tabular-nums"></span>
+          <span id="active-reinvest-badge" class="hidden text-xs font-medium px-2.5 py-0.5 rounded-md surface-subtle text-secondary tabular-nums"></span>
           <button
             id="btn-append-analyze"
             type="button"
-            class="hidden h-7 px-2.5 rounded-md text-xs font-medium border hairline-divider text-primary hover:bg-[var(--bg-subtle)] transition whitespace-nowrap disabled:opacity-40 disabled:cursor-not-allowed"
+            class="hidden btn-append-red h-7 px-3 rounded-md text-xs font-semibold border transition whitespace-nowrap disabled:opacity-45 disabled:cursor-not-allowed"
           >
-            + 재료 추가 탐색(누적)
+            + 재료 추가 탐색
           </button>
           <button
             id="btn-refresh-analyze"
             type="button"
-            class="hidden h-7 px-2.5 rounded-md text-xs font-medium border hairline-divider text-secondary hover:bg-[var(--bg-subtle)] transition whitespace-nowrap disabled:opacity-40 disabled:cursor-not-allowed"
+            class="hidden btn-refresh-blue h-7 px-3 rounded-md text-xs font-semibold border transition whitespace-nowrap disabled:opacity-45 disabled:cursor-not-allowed"
           >
             새로 분석
           </button>
@@ -516,19 +659,16 @@
 
       <!-- Responsive 50:50 Split Grid -->
       <div class="grid grid-cols-1 lg:grid-cols-2 gap-5 items-start">
-        <!-- LEFT PANE: Chart + Marker Filter + 3x2 Quant Snapshot + Executive Summary -->
-        <div class="min-w-0 space-y-4">
+        <!-- LEFT PANE: Chart + Marker Filter + Compact 2x3 Quant Snapshot + Executive Summary -->
+        <div class="min-w-0 space-y-3.5">
           <!-- Chart Card -->
-          <section class="surface-card rounded-[10px] p-4 space-y-3">
+          <section class="surface-card rounded-[10px] p-4 space-y-2.5">
             <div class="flex flex-wrap items-center justify-between gap-2">
-              <div class="flex items-center gap-2 flex-wrap">
-                <h3 class="text-xs font-semibold uppercase tracking-wide text-secondary">
-                  일간 캔들스틱 · 거래량 (ET)
-                </h3>
+              <div class="flex items-center gap-1.5 flex-wrap">
                 <button
                   id="chart-reset-60d-btn"
                   type="button"
-                  class="px-2 py-0.5 rounded-md surface-subtle hover:bg-[var(--bg-hover)] text-[11px] font-medium text-secondary transition"
+                  class="px-2.5 py-1 rounded-md surface-subtle hover:bg-[var(--bg-hover)] text-xs font-medium text-secondary transition"
                 >
                   최근 60거래일 보기
                 </button>
@@ -536,14 +676,26 @@
                   id="range-toggle-btn"
                   type="button"
                   aria-expanded="false"
-                  class="px-2 py-0.5 rounded-md surface-subtle hover:bg-[var(--bg-hover)] text-[11px] font-medium text-primary transition"
+                  class="px-2.5 py-1 rounded-md surface-subtle hover:bg-[var(--bg-hover)] text-xs font-medium text-primary transition"
                 >
                   구간 집중 탐색
                 </button>
               </div>
-              <span id="chart-marker-hint" class="text-[11px] text-muted">
-                분석 완료 후 마커를 클릭하면 우측 상세 카드로 이동합니다.
-              </span>
+              <div class="flex items-center gap-1.5 ml-auto">
+                <label for="chart-zoom-slider" class="text-xs text-muted whitespace-nowrap">줌</label>
+                <span class="text-xs text-muted select-none" aria-hidden="true">−</span>
+                <input
+                  id="chart-zoom-slider"
+                  type="range"
+                  min="0"
+                  max="100"
+                  step="1"
+                  value="75"
+                  aria-label="차트 확대 축소 조절"
+                  class="w-24 sm:w-32 accent-blue-600 cursor-pointer"
+                />
+                <span class="text-xs text-muted select-none" aria-hidden="true">+</span>
+              </div>
             </div>
 
             <!-- Collapsible 60-Trading-Day Sub-Window Focus Search Bar -->
@@ -634,32 +786,32 @@
             </div>
           </section>
 
-          <!-- Quant Snapshot Bar (Strictly 3 cols x 2 rows) -->
+          <!-- Compact Quant Snapshot Bar (2 cols x 3 rows, inline keyword + value) -->
           <section aria-label="핵심 정량 지표">
-            <div id="quant-snapshot-grid" class="grid grid-cols-3 gap-2">
-              <div class="surface-card rounded-lg p-2.5 sm:p-3 min-w-0">
-                <div class="text-[11px] text-muted truncate">당일 등락률</div>
-                <div id="metric-price-change" class="mt-1 text-xs sm:text-sm font-semibold tabular-nums text-primary truncate">-</div>
+            <div id="quant-snapshot-grid" class="grid grid-cols-2 gap-1.5">
+              <div class="surface-card rounded-lg px-3 py-1.5 flex items-center justify-between gap-2 min-w-0">
+                <span class="text-xs text-muted whitespace-nowrap">당일 등락률</span>
+                <span id="metric-price-change" class="text-xs sm:text-sm font-semibold tabular-nums text-primary truncate text-right">-</span>
               </div>
-              <div class="surface-card rounded-lg p-2.5 sm:p-3 min-w-0">
-                <div class="text-[11px] text-muted truncate">거래량 배수 (20일)</div>
-                <div id="metric-volume-ratio" class="mt-1 text-xs sm:text-sm font-semibold tabular-nums text-primary truncate">-</div>
+              <div class="surface-card rounded-lg px-3 py-1.5 flex items-center justify-between gap-2 min-w-0">
+                <span class="text-xs text-muted whitespace-nowrap">거래량 배수 (20일)</span>
+                <span id="metric-volume-ratio" class="text-xs sm:text-sm font-semibold tabular-nums text-primary truncate text-right">-</span>
               </div>
-              <div class="surface-card rounded-lg p-2.5 sm:p-3 min-w-0">
-                <div class="text-[11px] text-muted truncate">시가총액</div>
-                <div id="metric-market-cap" class="mt-1 text-xs sm:text-sm font-semibold tabular-nums text-primary truncate">-</div>
+              <div class="surface-card rounded-lg px-3 py-1.5 flex items-center justify-between gap-2 min-w-0">
+                <span class="text-xs text-muted whitespace-nowrap">시가총액</span>
+                <span id="metric-market-cap" class="text-xs sm:text-sm font-semibold tabular-nums text-primary truncate text-right">-</span>
               </div>
-              <div class="surface-card rounded-lg p-2.5 sm:p-3 min-w-0">
-                <div class="text-[11px] text-muted truncate">현금성 자산</div>
-                <div id="metric-cash" class="mt-1 text-xs sm:text-sm font-semibold tabular-nums text-primary truncate">-</div>
+              <div class="surface-card rounded-lg px-3 py-1.5 flex items-center justify-between gap-2 min-w-0">
+                <span class="text-xs text-muted whitespace-nowrap">현금성 자산</span>
+                <span id="metric-cash" class="text-xs sm:text-sm font-semibold tabular-nums text-primary truncate text-right">-</span>
               </div>
-              <div class="surface-card rounded-lg p-2.5 sm:p-3 min-w-0">
-                <div class="text-[11px] text-muted truncate">총부채</div>
-                <div id="metric-debt" class="mt-1 text-xs sm:text-sm font-semibold tabular-nums text-primary truncate">-</div>
+              <div class="surface-card rounded-lg px-3 py-1.5 flex items-center justify-between gap-2 min-w-0">
+                <span class="text-xs text-muted whitespace-nowrap">총부채</span>
+                <span id="metric-debt" class="text-xs sm:text-sm font-semibold tabular-nums text-primary truncate text-right">-</span>
               </div>
-              <div class="surface-card rounded-lg p-2.5 sm:p-3 min-w-0">
-                <div class="text-[11px] text-muted truncate">최근 분기 순이익</div>
-                <div id="metric-net-income" class="mt-1 text-xs sm:text-sm font-semibold tabular-nums text-primary truncate">-</div>
+              <div class="surface-card rounded-lg px-3 py-1.5 flex items-center justify-between gap-2 min-w-0">
+                <span class="text-xs text-muted whitespace-nowrap">최근 분기 순이익</span>
+                <span id="metric-net-income" class="text-xs sm:text-sm font-semibold tabular-nums text-primary truncate text-right">-</span>
               </div>
             </div>
           </section>
@@ -734,28 +886,28 @@
                 전체
               </button>
               <button type="button" role="tab" data-evidence-tab="EVENTS" aria-selected="false" class="evidence-tab-btn px-2.5 py-1.5 rounded-md text-xs font-medium transition">
-                차트 마커 <span id="tab-count-events" class="text-[11px] opacity-75 tabular-nums">0</span>
+                차트 마커 <span id="tab-count-events" class="text-[11px] opacity-80 tabular-nums">0</span>
               </button>
               <button type="button" role="tab" data-evidence-tab="CATALYSTS" aria-selected="false" class="evidence-tab-btn px-2.5 py-1.5 rounded-md text-xs font-medium transition">
-                호재 상세 <span id="tab-count-catalysts" class="text-[11px] opacity-75 tabular-nums">0</span>
+                호재 상세 <span id="tab-count-catalysts" class="text-[11px] opacity-80 tabular-nums">0</span>
               </button>
               <button type="button" role="tab" data-evidence-tab="RISKS" aria-selected="false" class="evidence-tab-btn px-2.5 py-1.5 rounded-md text-xs font-medium transition">
-                악재·리스크 <span id="tab-count-risks" class="text-[11px] opacity-75 tabular-nums">0</span>
+                악재·리스크 <span id="tab-count-risks" class="text-[11px] opacity-80 tabular-nums">0</span>
               </button>
               <button type="button" role="tab" data-evidence-tab="UNMAPPED" aria-selected="false" class="evidence-tab-btn px-2.5 py-1.5 rounded-md text-xs font-medium transition">
-                차트 외 근거 <span id="tab-count-unmapped" class="text-[11px] opacity-75 tabular-nums">0</span>
+                차트 외 근거 <span id="tab-count-unmapped" class="text-[11px] opacity-80 tabular-nums">0</span>
               </button>
+              <span id="chart-events-count" class="ml-auto text-xs px-2 py-0.5 rounded-md surface-subtle text-secondary tabular-nums">0건</span>
             </div>
 
+            <div
+              id="reverse-trace-notice"
+              role="status"
+              class="hidden rounded-lg border hairline-divider surface-subtle px-3 py-2 text-xs font-medium text-secondary"
+            ></div>
+
             <!-- 1:1 Chart-Mapped Event Cards -->
-            <section id="section-chart-events" class="surface-card rounded-[10px] p-4 space-y-3">
-              <div class="flex items-center justify-between gap-2">
-                <div>
-                  <h3 class="text-sm font-semibold text-primary">차트 마커 연동 이벤트</h3>
-                  <p class="text-[11px] text-muted">마커 또는 해당 거래일을 클릭하면 1:1 매칭 카드가 강조됩니다.</p>
-                </div>
-                <span id="chart-events-count" class="text-xs px-2 py-0.5 rounded-md surface-subtle text-secondary tabular-nums">0건</span>
-              </div>
+            <section id="section-chart-events" class="surface-card rounded-[10px] p-4 space-y-2.5">
               <div id="chart-events-list" class="space-y-2.5"></div>
             </section>
 
@@ -781,9 +933,9 @@
             <section id="section-unmapped" class="surface-card rounded-[10px] p-4 space-y-3">
               <div class="flex items-start justify-between gap-2">
                 <div>
-                  <h3 class="text-sm font-semibold text-primary">차트 미매핑 근거 자료 (Unmapped Evidences)</h3>
+                  <h3 class="text-sm font-semibold text-primary">차트 미매핑 근거 자료</h3>
                   <p class="text-[11px] text-muted mt-0.5">
-                    차트 시작일 이전 과거 이벤트(OUT_OF_CHART_RANGE), 발생일 미확인(UNDATED), 직후 거래일 미도래(FUTURE_NON_TRADING_DAY)를 별도 분리합니다.
+                    차트 시작일 이전 과거 이벤트, 발생일 미확인, 직후 거래일 미도래를 별도 분리합니다.
                   </p>
                 </div>
                 <span id="unmapped-count" class="text-xs px-2 py-0.5 rounded-md surface-subtle text-secondary tabular-nums shrink-0">0건</span>
@@ -803,7 +955,19 @@
         [투자 책임 면책] 본 서비스(Vettix)는 공개 뉴스·공시 및 정량 데이터의 재료 사실 확인과 리스크 등급 정보만을 제공하며,
         특정 종목의 매수·매도 권유나 목표주가를 제시하는 투자 자문이 아닙니다. 모든 최종 투자 판단과 손익 책임은 투자자 본인에게 있습니다.
       </p>
-      <span class="whitespace-nowrap tabular-nums">NYSE / NASDAQ Daily OHLCV (ET)</span>
+      <div class="flex items-center gap-2 whitespace-nowrap tabular-nums">
+        <span>created by Sanghyeok Park</span>
+        <span aria-hidden="true">·</span>
+        <a
+          id="creator-github-link"
+          href="https://github.com/tkdgur7234"
+          target="_blank"
+          rel="noopener noreferrer"
+          class="font-medium text-blue-700 dark:text-blue-400 hover:underline underline-offset-2"
+        >
+          https://github.com/tkdgur7234
+        </a>
+      </div>
     </div>
   </footer>
 
@@ -815,10 +979,23 @@
       // Constants, Theme Palette & Event Mappings
       // =========================================================================
       const THEME_STORAGE_KEY = "vettix_theme";
+      const ROUND_STORAGE_PREFIX = "vettix_round_";
       const MISSING_LABEL = "데이터 확인 불가";
       const DEFAULT_NON_TRADING_NOTE = "주말/비거래일 발생 → 직후 거래일 표기";
       const NO_OFFICIAL_VERDICT = "확인된 공식 재료 없음 (투기적 수급 가능성)";
       const ISO_DATE_RE = /^\d{4}-\d{2}-\d{2}$/;
+      const FALLBACK_TRENDING_ITEMS = [
+        { symbol: "NVDA", name: "NVIDIA Corporation", weekly_volume: null, change_pct: null },
+        { symbol: "TSLA", name: "Tesla, Inc.", weekly_volume: null, change_pct: null },
+        { symbol: "AAPL", name: "Apple Inc.", weekly_volume: null, change_pct: null },
+        { symbol: "PLTR", name: "Palantir Technologies Inc.", weekly_volume: null, change_pct: null },
+        { symbol: "AMD", name: "Advanced Micro Devices, Inc.", weekly_volume: null, change_pct: null },
+        { symbol: "MSFT", name: "Microsoft Corporation", weekly_volume: null, change_pct: null },
+        { symbol: "AMZN", name: "Amazon.com, Inc.", weekly_volume: null, change_pct: null },
+        { symbol: "META", name: "Meta Platforms, Inc.", weekly_volume: null, change_pct: null },
+        { symbol: "GOOGL", name: "Alphabet Inc.", weekly_volume: null, change_pct: null },
+        { symbol: "AVGO", name: "Broadcom Inc.", weekly_volume: null, change_pct: null },
+      ];
 
       const PIPELINE_STEPS = [
         { id: "quant_gatekeeper", label: "1. 정량·도메인 검증" },
@@ -833,20 +1010,21 @@
         catalyst_structure: "auditor_review",
       };
 
-      // Muted candles + high-contrast calm markers per Light/Dark theme (all markers size: 2)
+      // Muted candles + high-contrast calm markers per Light/Dark theme (default size: 1, selected size: 2)
       const THEME_PALETTE = {
         light: {
           chartBg: "#FFFFFF",
-          chartText: "#6B7280",
+          chartText: "#4B5563",
           chartGrid: "#F1F5F9",
           chartBorder: "#E5E7EB",
-          crosshair: "#9CA3AF",
+          crosshair: "#6B7280",
           upColor: "#5B9A8B",
           upWick: "#4A8375",
           downColor: "#C97A7E",
           downWick: "#B26367",
           volUp: "rgba(91, 154, 139, 0.20)",
           volDown: "rgba(201, 122, 126, 0.20)",
+          markerHighlight: "#DC2626",
           markers: {
             OFFICIAL: "#1D4ED8",
             OFFICIAL_RISK: "#A21CAF",
@@ -856,16 +1034,17 @@
         },
         dark: {
           chartBg: "#131820",
-          chartText: "#8B949E",
+          chartText: "#9CA3AF",
           chartGrid: "#1B222D",
           chartBorder: "#232A36",
-          crosshair: "#4B5563",
+          crosshair: "#6B7280",
           upColor: "#3A6F63",
           upWick: "#498779",
           downColor: "#8F4F56",
           downWick: "#A86068",
           volUp: "rgba(58, 111, 99, 0.24)",
           volDown: "rgba(143, 79, 86, 0.24)",
+          markerHighlight: "#FACC15",
           markers: {
             OFFICIAL: "#3B82F6",
             OFFICIAL_RISK: "#D946EF",
@@ -941,15 +1120,15 @@
 
       const UNMAPPED_REASON_META = {
         OUT_OF_CHART_RANGE: {
-          label: "OUT_OF_CHART_RANGE · 차트 시작일 이전",
+          label: "차트 시작일 이전",
           badgeClass: "badge-neutral",
         },
         UNDATED: {
-          label: "UNDATED · 발생일 미확인",
+          label: "발생일 미확인",
           badgeClass: "badge-rumor",
         },
         FUTURE_NON_TRADING_DAY: {
-          label: "FUTURE_NON_TRADING_DAY · 직후 거래일 미도래",
+          label: "직후 거래일 미도래",
           badgeClass: "badge-analyst",
         },
       };
@@ -984,6 +1163,8 @@
         activeEvidenceTab: "ALL", // ALL | EVENTS | CATALYSTS | RISKS | UNMAPPED
         eventsById: new Map(),
         eventsBySnappedDate: new Map(),
+        selectedMarkerId: null,
+        isMarqueePaused: false,
         highlightTimer: null,
         completedSteps: new Set(),
         currentStep: null,
@@ -1006,6 +1187,9 @@
         themeToggleLabel: document.getElementById("theme-toggle-label"),
 
         stateInitial: document.getElementById("state-initial"),
+        trendingBannerLabel: document.getElementById("trending-banner-label"),
+        marqueePauseBtn: document.getElementById("marquee-pause-btn"),
+        trendingMarqueeTrack: document.getElementById("trending-marquee-track"),
         stateChartLoading: document.getElementById("state-chart-loading"),
         chartLoadingTitle: document.getElementById("chart-loading-title"),
         stateInvalidTicker: document.getElementById("state-invalid-ticker"),
@@ -1017,13 +1201,11 @@
 
         workspaceContainer: document.getElementById("workspace-container"),
         activeTickerHeading: document.getElementById("active-ticker-heading"),
-        activePeakDateBadge: document.getElementById("active-peak-date-badge"),
         activeRiskBadge: document.getElementById("active-risk-badge"),
         activeReinvestBadge: document.getElementById("active-reinvest-badge"),
         activeCacheBadge: document.getElementById("active-cache-badge"),
         btnAppendAnalyze: document.getElementById("btn-append-analyze"),
         btnRefreshAnalyze: document.getElementById("btn-refresh-analyze"),
-        summaryMetaText: document.getElementById("summary-meta-text"),
 
         metricPriceChange: document.getElementById("metric-price-change"),
         metricVolumeRatio: document.getElementById("metric-volume-ratio"),
@@ -1034,7 +1216,7 @@
 
         chartContainer: document.getElementById("chart-container"),
         chartFallbackNotice: document.getElementById("chart-fallback-notice"),
-        chartMarkerHint: document.getElementById("chart-marker-hint"),
+        chartZoomSlider: document.getElementById("chart-zoom-slider"),
         chartReset60dBtn: document.getElementById("chart-reset-60d-btn"),
         rangeToggleBtn: document.getElementById("range-toggle-btn"),
         rangeSearchPanel: document.getElementById("range-search-panel"),
@@ -1062,6 +1244,7 @@
         emptyEvidenceBanner: document.getElementById("empty-evidence-banner"),
         emptyEvidenceTitle: document.getElementById("empty-evidence-title"),
         emptyEvidenceDesc: document.getElementById("empty-evidence-desc"),
+        reverseTraceNotice: document.getElementById("reverse-trace-notice"),
 
         sectionChartEvents: document.getElementById("section-chart-events"),
         sectionCatalysts: document.getElementById("section-catalysts"),
@@ -1354,6 +1537,147 @@
         return null;
       }
 
+      function formatCrosshairKoreanDate(timeValue) {
+        const iso = normalizeChartTimeToIso(timeValue);
+        if (!iso || !ISO_DATE_RE.test(iso)) {
+          return iso || "";
+        }
+        const parts = iso.split("-");
+        const year = Number(parts[0]);
+        const month = Number(parts[1]);
+        const day = Number(parts[2]);
+        return year + "년 " + month + "월 " + day + "일";
+      }
+
+      function formatCompactVolume(value) {
+        if (!isValidNumber(value)) {
+          return "";
+        }
+        if (value >= 1e9) {
+          return (value / 1e9).toFixed(1) + "B";
+        }
+        if (value >= 1e6) {
+          return (value / 1e6).toFixed(1) + "M";
+        }
+        if (value >= 1e3) {
+          return (value / 1e3).toFixed(1) + "K";
+        }
+        return String(Math.round(value));
+      }
+
+      function getSearchRound(ticker) {
+        const key = ROUND_STORAGE_PREFIX + String(ticker || "").trim().toUpperCase();
+        try {
+          const raw = sessionStorage.getItem(key);
+          const parsed = raw ? parseInt(raw, 10) : 1;
+          return Number.isFinite(parsed) && parsed >= 1 ? parsed : 1;
+        } catch (_err) {
+          return 1;
+        }
+      }
+
+      function setSearchRound(ticker, roundNum) {
+        const key = ROUND_STORAGE_PREFIX + String(ticker || "").trim().toUpperCase();
+        const safeRound = Number.isFinite(roundNum) && roundNum >= 1 ? Math.floor(roundNum) : 1;
+        try {
+          sessionStorage.setItem(key, String(safeRound));
+        } catch (_err) {
+          // ignore storage errors
+        }
+        return safeRound;
+      }
+
+      function buildMarqueeGroup(items, isDuplicateClone) {
+        const group = document.createElement("div");
+        group.className = "marquee-group";
+        if (isDuplicateClone) {
+          group.setAttribute("aria-hidden", "true");
+        }
+
+        for (const item of items) {
+          const sym = item && typeof item.symbol === "string" ? item.symbol.trim().toUpperCase() : "";
+          if (!sym) {
+            continue;
+          }
+          // Duplicate track uses non-focusable <span> so aria-hidden never wraps focusable buttons
+          const chip = document.createElement(isDuplicateClone ? "span" : "button");
+          if (!isDuplicateClone) {
+            chip.type = "button";
+          }
+          chip.className = "trending-chip";
+          chip.setAttribute("data-quick-ticker", sym);
+          if (item.name) {
+            chip.title = String(item.name);
+          }
+
+          chip.appendChild(createElementWithText("span", "font-bold text-primary tabular-nums", sym));
+
+          if (isValidNumber(item.change_pct)) {
+            const sign = item.change_pct > 0 ? "+" : "";
+            const toneClass = item.change_pct > 0 ? "tone-up" : item.change_pct < 0 ? "tone-down" : "text-muted";
+            chip.appendChild(
+              createElementWithText(
+                "span",
+                "text-[11px] font-semibold tabular-nums " + toneClass,
+                sign + item.change_pct.toFixed(2) + "%"
+              )
+            );
+          }
+
+          if (isValidNumber(item.weekly_volume) && item.weekly_volume > 0) {
+            chip.appendChild(
+              createElementWithText(
+                "span",
+                "text-[11px] text-muted tabular-nums",
+                "5일 " + formatCompactVolume(item.weekly_volume)
+              )
+            );
+          }
+
+          group.appendChild(chip);
+        }
+        return group;
+      }
+
+      function renderTrendingBanner(payload) {
+        const isScreener = Boolean(
+          payload &&
+          payload.source === "screener" &&
+          Array.isArray(payload.items) &&
+          payload.items.length > 0
+        );
+        const items =
+          payload && Array.isArray(payload.items) && payload.items.length > 0
+            ? payload.items
+            : FALLBACK_TRENDING_ITEMS;
+
+        el.trendingBannerLabel.textContent = isScreener
+          ? "주간 거래량 상위 Top 10"
+          : "주요 관심 티커";
+
+        el.trendingMarqueeTrack.replaceChildren(
+          buildMarqueeGroup(items, false),
+          buildMarqueeGroup(items, true)
+        );
+      }
+
+      async function loadTrendingTickers() {
+        try {
+          const response = await fetch("/api/v1/chart/trending", {
+            method: "GET",
+            headers: { Accept: "application/json" },
+          });
+          if (!response.ok) {
+            renderTrendingBanner({ source: "fallback", items: FALLBACK_TRENDING_ITEMS });
+            return;
+          }
+          const payload = await response.json();
+          renderTrendingBanner(payload);
+        } catch (_err) {
+          renderTrendingBanner({ source: "fallback", items: FALLBACK_TRENDING_ITEMS });
+        }
+      }
+
       function setValidationNotice(message) {
         if (!message) {
           el.inputValidationBanner.classList.add("hidden");
@@ -1408,9 +1732,12 @@
         state.rawChartEvents = [];
         state.eventsById.clear();
         state.eventsBySnappedDate.clear();
+        state.selectedMarkerId = null;
         state.pageState = "INITIAL";
         state.analysisState = "IDLE";
         setValidationNotice("");
+        el.reverseTraceNotice.textContent = "";
+        el.reverseTraceNotice.classList.add("hidden");
         el.rangeValidationMsg.textContent = "";
         el.rangeValidationMsg.classList.add("hidden");
         el.rangeSearchPanel.classList.add("hidden");
@@ -1529,27 +1856,21 @@
       }
 
       // =========================================================================
-      // Stage 1: Quant Snapshot (3x2 Grid) & Lightweight Charts v4.2.1 Rendering
+      // Stage 1: Quant Snapshot (2x3 Compact Grid) & Lightweight Charts v4.2.1
       // =========================================================================
       function setMetricValue(node, formattedText, toneClass, isMissing) {
         node.textContent = formattedText;
         node.title = formattedText;
         if (isMissing) {
-          node.className = "mt-1 text-[11px] sm:text-xs font-medium tabular-nums truncate text-muted";
+          node.className = "text-[11px] sm:text-xs font-medium tabular-nums truncate text-right text-muted";
         } else {
           node.className =
-            "mt-1 text-xs sm:text-sm font-semibold tabular-nums truncate " + (toneClass || "text-primary");
+            "text-xs sm:text-sm font-semibold tabular-nums truncate text-right " + (toneClass || "text-primary");
         }
       }
 
       function renderQuantSnapshot(ticker, snapshot) {
         el.activeTickerHeading.textContent = ticker;
-
-        const peakDate =
-          snapshot && typeof snapshot.peak_date === "string" && snapshot.peak_date
-            ? snapshot.peak_date
-            : MISSING_LABEL;
-        el.activePeakDateBadge.textContent = "60거래일 고점(ET): " + peakDate;
 
         // Reset Stage 2 header badges and summary state until stream finishes
         el.activeRiskBadge.classList.add("hidden");
@@ -1558,7 +1879,8 @@
         el.activeReinvestBadge.textContent = "";
         el.activeCacheBadge.classList.add("hidden");
         el.activeCacheBadge.textContent = "";
-        el.summaryMetaText.textContent = "";
+        el.reverseTraceNotice.textContent = "";
+        el.reverseTraceNotice.classList.add("hidden");
         el.summaryStatusNote.textContent = "2단계 분석 진행 중";
         el.summaryLinesList.replaceChildren(
           createElementWithText(
@@ -1645,6 +1967,7 @@
         state.eventsById.clear();
         state.eventsBySnappedDate.clear();
         state.rawChartEvents = [];
+        state.selectedMarkerId = null;
         syncMarkerFilterUI();
 
         if (typeof window.LightweightCharts === "undefined") {
@@ -1679,6 +2002,14 @@
             mode: window.LightweightCharts.CrosshairMode.Normal,
             vertLine: { color: palette.crosshair, labelBackgroundColor: palette.chartText },
             horzLine: { color: palette.crosshair, labelBackgroundColor: palette.chartText },
+          },
+          localization: {
+            timeFormatter: formatCrosshairKoreanDate,
+          },
+          handleScale: {
+            mouseWheel: false,
+            pinch: true,
+            axisPressedMouseMove: true,
           },
           rightPriceScale: {
             borderColor: palette.chartBorder,
@@ -1809,6 +2140,49 @@
         }
       }
 
+      function syncZoomSliderFromBars(visibleBarsCount) {
+        if (!el.chartZoomSlider || state.candleCount <= 1) {
+          return;
+        }
+        const maxBars = Math.max(15, state.candleCount);
+        const minBars = Math.min(15, Math.max(5, state.candleCount));
+        if (maxBars <= minBars) {
+          el.chartZoomSlider.value = "50";
+          return;
+        }
+        const clampedBars = Math.max(minBars, Math.min(maxBars, visibleBarsCount));
+        const ratio = (maxBars - clampedBars) / (maxBars - minBars);
+        el.chartZoomSlider.value = String(Math.round(ratio * 100));
+      }
+
+      function handleZoomSliderInput() {
+        if (!state.chart || state.candleCount <= 1) {
+          return;
+        }
+        const sliderVal = Math.max(0, Math.min(100, Number(el.chartZoomSlider.value || 75)));
+        const maxBars = Math.max(15, state.candleCount);
+        const minBars = Math.min(15, Math.max(5, state.candleCount));
+        const targetSpan = Math.max(
+          minBars,
+          Math.round(maxBars - (sliderVal / 100) * (maxBars - minBars))
+        );
+
+        const timeScale = state.chart.timeScale();
+        let rightIdx = state.candleCount - 1;
+        if (typeof timeScale.getVisibleLogicalRange === "function") {
+          const currentRange = timeScale.getVisibleLogicalRange();
+          if (currentRange && Number.isFinite(currentRange.to)) {
+            rightIdx = Math.max(minBars - 1, Math.min(state.candleCount - 1, currentRange.to));
+          }
+        }
+        const fromIdx = Math.max(0, rightIdx - targetSpan + 1);
+        const toIdx = Math.min(state.candleCount - 1, fromIdx + targetSpan - 1);
+        timeScale.setVisibleLogicalRange({
+          from: fromIdx,
+          to: toIdx,
+        });
+      }
+
       function resetChartToRecent60Days() {
         if (!state.chart) {
           return;
@@ -1819,8 +2193,10 @@
             from: total - 60,
             to: total - 1,
           });
+          syncZoomSliderFromBars(60);
         } else {
           state.chart.timeScale().fitContent();
+          syncZoomSliderFromBars(total);
         }
       }
 
@@ -1875,20 +2251,22 @@
           return Boolean(state.markerFilters[meta.filterKey]);
         });
 
+        const palette = getPalette();
         const markers = filteredEvents.map((ev) => {
           const meta = getEventMeta(ev.event_type);
           const id = ev.event_id !== undefined && ev.event_id !== null ? String(ev.event_id).trim() : "";
-          const markerText = ev.is_non_trading_day
+          const baseText = ev.is_non_trading_day
             ? meta.chartShortTag + "(보정)"
             : meta.chartShortTag;
+          const isSelected = Boolean(id && state.selectedMarkerId && id === state.selectedMarkerId);
 
           const markerObj = {
             time: ev.snapped_date,
             position: meta.markerPosition,
-            color: getMarkerColor(ev.event_type),
+            color: isSelected ? palette.markerHighlight : getMarkerColor(ev.event_type),
             shape: meta.markerShape,
-            size: 2,
-            text: markerText,
+            size: isSelected ? 2 : 1,
+            text: isSelected ? "★ " + baseText : baseText,
           };
           if (id) {
             markerObj.id = id;
@@ -1906,17 +2284,103 @@
 
         syncMarkerFilterUI();
 
-        if (sortedAll.length === 0) {
-          el.chartMarkerHint.textContent = "차트 기간 내 매핑된 이벤트 마커가 없습니다.";
-        } else if (markers.length === 0) {
-          el.chartMarkerHint.textContent =
-            "선택된 필터에 해당하는 마커가 없습니다 (전체 " + sortedAll.length + "건 중 0건 표시).";
-        } else {
-          el.chartMarkerHint.textContent =
-            markers.length + " / " + sortedAll.length + "개 마커 표시 · 클릭 시 우측 카드로 이동";
+        return sortedAll;
+      }
+
+      function showReverseTraceNotice(message) {
+        if (!el.reverseTraceNotice) {
+          return;
+        }
+        el.reverseTraceNotice.textContent = message;
+        el.reverseTraceNotice.classList.remove("hidden");
+      }
+
+      function hideReverseTraceNotice() {
+        if (!el.reverseTraceNotice) {
+          return;
+        }
+        el.reverseTraceNotice.textContent = "";
+        el.reverseTraceNotice.classList.add("hidden");
+      }
+
+      function clearAllCardHighlights() {
+        const containers = [
+          el.chartEventsList,
+          el.catalystsList,
+          el.risksList,
+          el.unmappedList,
+        ];
+        for (const container of containers) {
+          if (!container) continue;
+          container.querySelectorAll(".card-highlight-pulse").forEach((node) => {
+            node.classList.remove("card-highlight-pulse");
+          });
+        }
+      }
+
+      function scrollChartToDate(isoDate) {
+        if (!state.chart || !Array.isArray(state.normalizedBars) || state.normalizedBars.length === 0) {
+          return;
+        }
+        let targetIdx = state.normalizedBars.findIndex((b) => b.time === isoDate);
+        if (targetIdx < 0) {
+          targetIdx = state.normalizedBars.findIndex((b) => b.time >= isoDate);
+          if (targetIdx < 0) {
+            targetIdx = state.normalizedBars.length - 1;
+          }
         }
 
-        return sortedAll;
+        const timeScale = state.chart.timeScale();
+        let span = Math.min(48, Math.max(20, state.candleCount));
+        if (typeof timeScale.getVisibleLogicalRange === "function") {
+          const curr = timeScale.getVisibleLogicalRange();
+          if (curr && Number.isFinite(curr.from) && Number.isFinite(curr.to)) {
+            const currSpan = Math.round(curr.to - curr.from + 1);
+            if (currSpan >= 10) {
+              span = Math.min(state.candleCount, currSpan);
+            }
+          }
+        }
+        const half = Math.floor(span / 2);
+        let fromIdx = Math.max(0, targetIdx - half);
+        let toIdx = Math.min(state.candleCount - 1, fromIdx + span - 1);
+        if (toIdx - fromIdx + 1 < span && toIdx === state.candleCount - 1) {
+          fromIdx = Math.max(0, toIdx - span + 1);
+        }
+        timeScale.setVisibleLogicalRange({
+          from: fromIdx,
+          to: toIdx,
+        });
+        syncZoomSliderFromBars(toIdx - fromIdx + 1);
+      }
+
+      function handleEvidenceCardClick(cardEl, linkedEventId, domEvent) {
+        if (domEvent && domEvent.target && typeof domEvent.target.closest === "function" && domEvent.target.closest("a")) {
+          return;
+        }
+        if (state.highlightTimer) {
+          clearTimeout(state.highlightTimer);
+          state.highlightTimer = null;
+        }
+        clearAllCardHighlights();
+        cardEl.classList.add("card-highlight-pulse");
+
+        const targetId = linkedEventId ? String(linkedEventId).trim() : "";
+        if (targetId && state.eventsById.has(targetId)) {
+          hideReverseTraceNotice();
+          const targetEv = state.eventsById.get(targetId);
+          const filterKey = getEventMeta(targetEv.event_type).filterKey;
+          if (!state.markerFilters[filterKey]) {
+            state.markerFilters[filterKey] = true;
+          }
+          state.selectedMarkerId = targetId;
+          applyChartMarkers();
+          scrollChartToDate(targetEv.snapped_date);
+        } else {
+          state.selectedMarkerId = null;
+          applyChartMarkers();
+          showReverseTraceNotice("차트 마커가 없는 근거입니다");
+        }
       }
 
       function toggleMarkerFilter(filterKey) {
@@ -1935,16 +2399,19 @@
           clearTimeout(state.highlightTimer);
           state.highlightTimer = null;
         }
+        hideReverseTraceNotice();
 
         // Ensure chart events section is visible even if user switched to another tab
         if (state.activeEvidenceTab !== "ALL" && state.activeEvidenceTab !== "EVENTS") {
           setEvidenceTab("ALL");
         }
 
-        const previous = el.chartEventsList.querySelectorAll(".card-highlight-pulse");
-        previous.forEach((node) => node.classList.remove("card-highlight-pulse"));
+        clearAllCardHighlights();
 
         const targetSet = new Set(eventIds.map((id) => String(id)));
+        state.selectedMarkerId = String(eventIds[0]);
+        applyChartMarkers();
+
         let firstTarget = null;
         el.chartEventsList.querySelectorAll("[data-event-id]").forEach((card) => {
           if (targetSet.has(card.dataset.eventId || "")) {
@@ -1958,8 +2425,7 @@
         if (firstTarget) {
           firstTarget.scrollIntoView({ behavior: "smooth", block: "nearest" });
           state.highlightTimer = setTimeout(() => {
-            const active = el.chartEventsList.querySelectorAll(".card-highlight-pulse");
-            active.forEach((node) => node.classList.remove("card-highlight-pulse"));
+            clearAllCardHighlights();
           }, 2600);
         }
       }
@@ -2075,6 +2541,150 @@
         renderProgressSteps();
       }
 
+      function normalizeLabelForMatch(text) {
+        return String(text || "")
+          .toLowerCase()
+          .replace(/[^a-z0-9가-힣]+/g, "");
+      }
+
+      function labelsOverlap(a, b) {
+        const na = normalizeLabelForMatch(a);
+        const nb = normalizeLabelForMatch(b);
+        if (!na || !nb) {
+          return false;
+        }
+        return na === nb || na.includes(nb) || nb.includes(na);
+      }
+
+      function normalizeUrlForMatch(url) {
+        return typeof url === "string" ? url.trim() : "";
+      }
+
+      function findMatchingChartEventId(item, sortedEvents, preferredFilterKey) {
+        if (!item || !Array.isArray(sortedEvents) || sortedEvents.length === 0) {
+          return "";
+        }
+        const itemUrl = normalizeUrlForMatch(item.url);
+        const itemDate = typeof item.original_date === "string" ? item.original_date.trim() : "";
+        const itemLabel = item.label || "";
+
+        for (const ev of sortedEvents) {
+          if (preferredFilterKey && getEventMeta(ev.event_type).filterKey !== preferredFilterKey) {
+            continue;
+          }
+          if (itemUrl && normalizeUrlForMatch(ev.url) === itemUrl) {
+            if (!itemDate || ev.original_date === itemDate || ev.snapped_date === itemDate) {
+              return String(ev.event_id || "");
+            }
+          }
+        }
+        for (const ev of sortedEvents) {
+          if (preferredFilterKey && getEventMeta(ev.event_type).filterKey !== preferredFilterKey) {
+            continue;
+          }
+          if (
+            itemDate &&
+            (ev.original_date === itemDate || ev.snapped_date === itemDate) &&
+            labelsOverlap(ev.label, itemLabel)
+          ) {
+            return String(ev.event_id || "");
+          }
+        }
+        for (const ev of sortedEvents) {
+          if (preferredFilterKey && getEventMeta(ev.event_type).filterKey !== preferredFilterKey) {
+            continue;
+          }
+          if (labelsOverlap(ev.label, itemLabel)) {
+            return String(ev.event_id || "");
+          }
+        }
+        return "";
+      }
+
+      function buildUnifiedRiskItems(rawRisks, sortedEvents, unmappedList) {
+        const unified = [];
+        const baseRisks = Array.isArray(rawRisks) ? rawRisks : [];
+        for (const r of baseRisks) {
+          if (!r) continue;
+          const linkedId = findMatchingChartEventId(r, sortedEvents, "OFFICIAL_RISK");
+          unified.push({
+            category: r.category || "RISK",
+            severity: r.severity || "MODERATE",
+            original_date: r.original_date || null,
+            label: r.label || "",
+            summary: r.summary || "",
+            url: r.url || null,
+            event_type: "OFFICIAL_RISK",
+            linkedEventId: linkedId,
+          });
+        }
+
+        const mergeOrAppendRiskSource = (ev, isOnChart) => {
+          if (!ev) return;
+          const meta = getEventMeta(ev.event_type);
+          if (meta.filterKey !== "OFFICIAL_RISK") {
+            return;
+          }
+          const evUrl = normalizeUrlForMatch(ev.url);
+          const evOrig = ev.original_date || null;
+          const evSnapped = ev.snapped_date || null;
+          const evId = isOnChart ? String(ev.event_id || "") : "";
+
+          const matchIdx = unified.findIndex((existing) => {
+            if (evId && existing.linkedEventId === evId) {
+              return true;
+            }
+            if (evUrl && normalizeUrlForMatch(existing.url) === evUrl) {
+              return true;
+            }
+            const sameDate = Boolean(
+              existing.original_date &&
+              ((evOrig && existing.original_date === evOrig) ||
+                (evSnapped && existing.original_date === evSnapped))
+            );
+            return (sameDate || !existing.original_date || !evOrig) && labelsOverlap(existing.label, ev.label);
+          });
+
+          if (matchIdx >= 0) {
+            const target = unified[matchIdx];
+            if (!target.linkedEventId && evId) {
+              target.linkedEventId = evId;
+            }
+            if (!target.url && evUrl) {
+              target.url = evUrl;
+            }
+            if (!target.original_date && (evOrig || evSnapped)) {
+              target.original_date = evOrig || evSnapped;
+            }
+            return;
+          }
+
+          unified.push({
+            category: ev.event_type || "OFFICIAL_RISK",
+            severity: "MODERATE",
+            original_date: evOrig || evSnapped,
+            label: ev.label || "",
+            summary:
+              ev.note ||
+              (isOnChart
+                ? "차트 마커로 식별된 악재/오버행 이벤트입니다."
+                : "차트 미매핑 근거에서 식별된 악재/오버행 이벤트입니다."),
+            url: evUrl || null,
+            event_type: ev.event_type || "OFFICIAL_RISK",
+            linkedEventId: evId,
+          });
+        };
+
+        for (const ev of Array.isArray(sortedEvents) ? sortedEvents : []) {
+          mergeOrAppendRiskSource(ev, true);
+        }
+        for (const ev of Array.isArray(unmappedList) ? unmappedList : []) {
+          mergeOrAppendRiskSource(ev, false);
+        }
+
+        return unified;
+      }
+
       function renderEventCards(sortedEvents) {
         el.chartEventsList.replaceChildren();
         el.chartEventsCount.textContent = sortedEvents.length + "건";
@@ -2093,9 +2703,11 @@
 
         for (const ev of sortedEvents) {
           const meta = getEventMeta(ev.event_type);
+          const evId = String(ev.event_id || "");
           const card = document.createElement("article");
-          card.dataset.eventId = String(ev.event_id || "");
-          card.className = "rounded-lg surface-subtle p-3.5 space-y-2 transition";
+          card.dataset.eventId = evId;
+          card.className = "rounded-lg surface-subtle p-3.5 space-y-2 transition cursor-pointer hover:border-[var(--border-strong)] border border-transparent";
+          card.addEventListener("click", (domEvent) => handleEvidenceCardClick(card, evId, domEvent));
 
           const topRow = document.createElement("div");
           topRow.className = "flex flex-wrap items-center justify-between gap-2";
@@ -2166,7 +2778,7 @@
           footerRow.className = "flex flex-wrap items-center justify-between gap-2 pt-1.5 border-t hairline-divider";
           footerRow.appendChild(createSafeExternalLink(ev.url, "검증된 원문 출처 ↗"));
           footerRow.appendChild(
-            createElementWithText("span", "text-[11px] font-mono text-muted tabular-nums", "#" + (ev.event_id || ""))
+            createElementWithText("span", "text-[11px] font-mono text-muted tabular-nums", "#" + evId)
           );
           card.appendChild(footerRow);
 
@@ -2174,7 +2786,7 @@
         }
       }
 
-      function renderCatalystsList(catalysts) {
+      function renderCatalystsList(catalysts, sortedEvents) {
         el.catalystsList.replaceChildren();
         const items = Array.isArray(catalysts) ? catalysts : [];
         el.catalystsCount.textContent = items.length + "건";
@@ -2185,7 +2797,7 @@
             createElementWithText(
               "p",
               "text-xs text-muted rounded-lg surface-subtle p-3.5",
-              "검증된 상승 재료(Catalyst)가 확인되지 않았습니다."
+              "검증된 상승 재료가 확인되지 않았습니다."
             )
           );
           return;
@@ -2193,8 +2805,10 @@
 
         for (const item of items) {
           const meta = getEventMeta(item.event_type);
+          const linkedEventId = findMatchingChartEventId(item, sortedEvents, meta.filterKey);
           const card = document.createElement("article");
-          card.className = "rounded-lg surface-subtle p-3.5 space-y-2";
+          card.className = "rounded-lg surface-subtle p-3.5 space-y-2 transition cursor-pointer hover:border-[var(--border-strong)] border border-transparent";
+          card.addEventListener("click", (domEvent) => handleEvidenceCardClick(card, linkedEventId, domEvent));
 
           const header = document.createElement("div");
           header.className = "flex flex-wrap items-center justify-between gap-2";
@@ -2229,9 +2843,9 @@
         }
       }
 
-      function renderRisksList(risks) {
+      function renderRisksList(unifiedRisks) {
         el.risksList.replaceChildren();
-        const items = Array.isArray(risks) ? risks : [];
+        const items = Array.isArray(unifiedRisks) ? unifiedRisks : [];
         el.risksCount.textContent = items.length + "건";
         el.tabCountRisks.textContent = String(items.length);
 
@@ -2256,13 +2870,23 @@
                 : "bg-amber-500/10 border-amber-600/30 text-amber-800 dark:text-amber-300";
 
           const card = document.createElement("article");
-          card.className = "rounded-lg surface-subtle p-3.5 space-y-2";
+          card.className = "rounded-lg surface-subtle p-3.5 space-y-2 transition cursor-pointer hover:border-[var(--border-strong)] border border-transparent";
+          card.addEventListener("click", (domEvent) =>
+            handleEvidenceCardClick(card, risk.linkedEventId || "", domEvent)
+          );
 
           const header = document.createElement("div");
           header.className = "flex flex-wrap items-center justify-between gap-2";
 
           const leftTags = document.createElement("div");
           leftTags.className = "flex flex-wrap items-center gap-1.5";
+          leftTags.appendChild(
+            createElementWithText(
+              "span",
+              "text-[11px] font-semibold px-2 py-0.5 rounded-md border badge-risk",
+              "악재/오버행"
+            )
+          );
           leftTags.appendChild(
             createElementWithText(
               "span",
@@ -2327,13 +2951,14 @@
 
         for (const item of items) {
           const reasonMeta = UNMAPPED_REASON_META[item.reason] || {
-            label: String(item.reason || "UNMAPPED"),
+            label: "미매핑 근거",
             badgeClass: "bg-gray-500/10 border-gray-400/30 text-gray-700 dark:text-gray-300",
           };
           const evMeta = getEventMeta(item.event_type);
 
           const card = document.createElement("article");
-          card.className = "rounded-lg surface-subtle p-3.5 space-y-2";
+          card.className = "rounded-lg surface-subtle p-3.5 space-y-2 transition cursor-pointer hover:border-[var(--border-strong)] border border-transparent";
+          card.addEventListener("click", (domEvent) => handleEvidenceCardClick(card, "", domEvent));
 
           const topRow = document.createElement("div");
           topRow.className = "flex flex-wrap items-center justify-between gap-2";
@@ -2405,15 +3030,31 @@
       }
 
       function applyAnalysisResult(result) {
+        const resultTicker =
+          result && typeof result.ticker === "string" && result.ticker.trim()
+            ? result.ticker.trim().toUpperCase()
+            : state.activeTicker;
+
+        const streamMode = state.lastStreamOptions && state.lastStreamOptions.mode
+          ? state.lastStreamOptions.mode
+          : "default";
+        let currentRound = getSearchRound(resultTicker);
+        if (streamMode === "refresh") {
+          currentRound = setSearchRound(resultTicker, 1);
+        } else if (streamMode === "append") {
+          currentRound = setSearchRound(resultTicker, currentRound + 1);
+        } else {
+          currentRound = setSearchRound(resultTicker, currentRound);
+        }
+
         const riskLevel = result && typeof result.risk_level === "string" ? result.risk_level : "SPECULATIVE";
         const riskStyle = RISK_LEVEL_STYLE[riskLevel] || RISK_LEVEL_STYLE.SPECULATIVE;
 
         el.activeRiskBadge.textContent = riskStyle.label;
         el.activeRiskBadge.className = "text-xs font-semibold px-2.5 py-0.5 rounded-md border " + riskStyle.badgeClass;
 
-        el.activeReinvestBadge.textContent = result && result.reinvestigated
-          ? "동적 재조사 1회 수행됨"
-          : "1차 감사 완료";
+        el.activeReinvestBadge.textContent =
+          currentRound >= 2 ? currentRound + "차 탐색 완료" : "1차 감사 완료";
         el.activeReinvestBadge.classList.remove("hidden");
 
         const isCached = Boolean(result && result.cached);
@@ -2422,6 +3063,8 @@
         el.activeCacheBadge.classList.remove("hidden");
 
         // Store raw events and overlay sorted/filtered markers on Stage 1 chart
+        state.selectedMarkerId = null;
+        hideReverseTraceNotice();
         state.rawChartEvents = result && Array.isArray(result.chart_events) ? result.chart_events : [];
         const sortedEvents = applyChartMarkers();
 
@@ -2442,21 +3085,11 @@
         const catalysts = result && Array.isArray(result.catalysts) ? result.catalysts : [];
         const risks = result && Array.isArray(result.risks) ? result.risks : [];
         const unmapped = result && Array.isArray(result.unmapped_evidences) ? result.unmapped_evidences : [];
-
-        el.summaryMetaText.textContent =
-          "차트 마커 " +
-          sortedEvents.length +
-          "건 · 호재 " +
-          catalysts.length +
-          "건 · 리스크 " +
-          risks.length +
-          "건 · 차트 외 " +
-          unmapped.length +
-          "건";
+        const unifiedRisks = buildUnifiedRiskItems(risks, sortedEvents, unmapped);
 
         renderEventCards(sortedEvents);
-        renderCatalystsList(catalysts);
-        renderRisksList(risks);
+        renderCatalystsList(catalysts, sortedEvents);
+        renderRisksList(unifiedRisks);
         renderUnmappedEvidences(unmapped);
         setEvidenceTab("ALL");
 
@@ -2472,11 +3105,11 @@
             el.emptyEvidenceDesc.textContent =
               sortedEvents.length === 0
                 ? "차트 기간 내 매핑된 공식 이벤트 마커가 없으며, 확인된 공식 공시·IR 재료가 부재합니다. 미매핑 근거 자료와 리스크 감사 내역을 함께 확인하세요."
-                : "공식 공시·IR(OFFICIAL) 근거가 확인되지 않았습니다. 차트에는 확인된 언론·루머 또는 리스크 마커만 표시됩니다.";
+                : "공식 공시·IR 근거가 확인되지 않았습니다. 차트에는 확인된 언론·루머 또는 리스크 마커만 표시됩니다.";
           } else {
             el.emptyEvidenceTitle.textContent = "차트에 매핑된 이벤트 마커가 없습니다";
             el.emptyEvidenceDesc.textContent =
-              "수집된 근거가 차트 시작일 이전 과거 이벤트(OUT_OF_CHART_RANGE), 날짜 미확인(UNDATED), 또는 직후 거래일 미도래(FUTURE_NON_TRADING_DAY)로 분류되었습니다.";
+              "수집된 근거가 차트 시작일 이전 과거 이벤트, 발생일 미확인, 또는 직후 거래일 미도래 항목으로 분류되었습니다.";
           }
         } else {
           state.analysisState = "COMPLETED";
@@ -2952,6 +3585,27 @@
       el.rangeToggleBtn.addEventListener("click", toggleRangePanel);
       el.rangeSearchForm.addEventListener("submit", handleRangeSearchSubmit);
       el.chartReset60dBtn.addEventListener("click", resetChartToRecent60Days);
+      el.chartZoomSlider.addEventListener("input", handleZoomSliderInput);
+
+      el.marqueePauseBtn.addEventListener("click", () => {
+        state.isMarqueePaused = !state.isMarqueePaused;
+        el.trendingMarqueeTrack.classList.toggle("is-paused", state.isMarqueePaused);
+        el.marqueePauseBtn.textContent = state.isMarqueePaused ? "재생" : "일시정지";
+      });
+
+      el.trendingMarqueeTrack.addEventListener("click", (domEvent) => {
+        const target =
+          domEvent && domEvent.target && typeof domEvent.target.closest === "function"
+            ? domEvent.target.closest("[data-quick-ticker]")
+            : null;
+        if (!target) {
+          return;
+        }
+        const ticker = target.getAttribute("data-quick-ticker");
+        if (ticker) {
+          triggerTickerSearch(ticker);
+        }
+      });
 
       el.themeToggleBtn.addEventListener("click", () => {
         applyTheme(state.theme === "dark" ? "light" : "dark", true);
@@ -2993,10 +3647,11 @@
 
       window.addEventListener("beforeunload", cancelActiveRequests);
 
-      // Initialize Theme, Filter UI, Tabs & Initial View (STATE 1: INITIAL)
+      // Initialize Theme, Filter UI, Tabs, Trending Banner & Initial View (STATE 1: INITIAL)
       initTheme();
       setEvidenceTab("ALL");
       syncVisibility();
+      loadTrendingTickers();
     })();
   </script>
 </body>

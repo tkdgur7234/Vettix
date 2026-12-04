@@ -241,6 +241,25 @@
       },
       {
         "method": "GET",
+        "path": "/api/v1/chart/trending",
+        "purpose": "홈 화면 롤링 배너용 미국 상장 개별 주식(NYSE/NASDAQ) 최근 5거래일 거래량 상위 Top 10 조회 (1시간 캐시, 실패 시 source='fallback' 반환)",
+        "path_params": {},
+        "query_params": {},
+        "cache_ttl_seconds": 3600,
+        "responses": {
+          "200": {
+            "content_type": "application/json",
+            "fields": {
+              "source": "screener | fallback",
+              "items": "array<{symbol: string, name: string, weekly_volume: int | null, change_pct: number | null}>",
+              "cached_at": "string (ISO-8601) | null"
+            }
+          }
+        },
+        "error_codes": []
+      },
+      {
+        "method": "GET",
         "path": "/api/v1/chart/{ticker}",
         "purpose": "1단계 렌더링용 일간 캔들스틱·거래량 차트, 핵심 정량 지표, 티커 뉴스 즉시 응답",
         "path_params": {
@@ -441,7 +460,8 @@
       "snap_target": "next_trading_day_in_ohlcv",
       "unmapped_routing": "Move future non-trading-day events without an available next trading day in ohlcv (FUTURE_NON_TRADING_DAY), past events before ohlcv[0].time without snapping to the first trading day (OUT_OF_CHART_RANGE), and undated evidence (UNDATED) to unmapped_evidences"
     },
-    "marker_size": 2,
+    "marker_size": 1,
+    "selected_marker_size": 2,
     "marker_color_mapping": {
       "OFFICIAL": "deep_blue",
       "ANALYST_MEDIA": "teal",
