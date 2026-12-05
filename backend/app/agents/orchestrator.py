@@ -44,15 +44,18 @@ from backend.app.schemas import (
     CatalystEvidenceItem,
     ChartEvent,
     EventType,
+    OHLCVBar,
     RawEventInput,
     RiskItem,
     RiskLevel,
     UnmappedEvidence,
+    UnmappedReason,
 )
 from backend.app.services.yfinance_tool import (
     extract_chart_window_context,
     fetch_chart_data,
     normalize_and_prevalidate_ticker,
+    normalize_to_et_date,
     snap_events_to_trading_days,
 )
 
@@ -254,7 +257,7 @@ def _build_raw_events_from_verified(
     verification: EvidenceVerificationSummary,
     evidence_map: Mapping[str, EvidenceEntry],
 ) -> list[RawEventInput]:
-    """검증 통과된 catalysts 및 (URL 존재하는) risks만 차트 날짜 보정기 입력으로 변환한다."""
+    """검증 통과된 모든 catalysts 및 risks(URL 미보유 정량 리스크 포함)를 날짜 보정기 입력으로 변환한다."""
     allowed_urls = {entry.url for entry in evidence_map.values()}
     raw_events: list[RawEventInput] = []
 
@@ -270,7 +273,7 @@ def _build_raw_events_from_verified(
             continue
         raw_events.append(
             RawEventInput(
-                original_date=cat.original_date,
+                original_date=normalize_to_et_date(cat.original_date),
                 event_type=cat.event_type,
                 label=cat.label,
                 url=cat.url,
@@ -279,23 +282,22 @@ def _build_raw_events_from_verified(
         )
 
     for risk in verification.verified_risks:
-        if not risk.url:
-            continue
-        if risk.url not in allowed_urls:
+        clean_url = risk.url.strip() if isinstance(risk.url, str) and risk.url.strip() else None
+        if clean_url and clean_url not in allowed_urls:
             logger.warning(
                 format_log_error(
                     "orchestrator",
                     "UnverifiedUrlBlocked",
-                    f"Risk 미검증 URL 차단: {risk.url}",
+                    f"Risk 미검증 URL 차단(정량 미매핑 전환): {clean_url}",
                 )
             )
-            continue
+            clean_url = None
         raw_events.append(
             RawEventInput(
-                original_date=risk.original_date,
+                original_date=normalize_to_et_date(risk.original_date) if clean_url else None,
                 event_type="OFFICIAL_RISK",
                 label=risk.label,
-                url=risk.url,
+                url=clean_url,
                 summary=risk.summary,
             )
         )
@@ -304,7 +306,7 @@ def _build_raw_events_from_verified(
 
 
 def _merge_event_labels(existing_label: str, incoming_label: str) -> str:
-    """동일 (snapped_date, url) 마커 병합 시 중복 라벨을 깔끔하게 통합한다."""
+    """동일 (snapped_date, is_risk, url) 마커 병합 시 중복 라벨을 깔끔하게 통합한다."""
     a = existing_label.strip()
     b = incoming_label.strip()
     if not b or b == a or b in a:
@@ -316,11 +318,15 @@ def _merge_event_labels(existing_label: str, incoming_label: str) -> str:
 
 
 def _deduplicate_chart_events(events: Sequence[ChartEvent]) -> list[ChartEvent]:
-    """동일 snapped_date와 동일 url을 가진 중복 chart_events를 병합·제거하고 시간 오름차순 정렬한다."""
-    grouped: dict[tuple[str, str], ChartEvent] = {}
+    """동일 (snapped_date, 극성, url) 중복 chart_events를 병합·제거하고 시간 오름차순 정렬한다.
+
+    호재(belowBar)와 악재(OFFICIAL_RISK, aboveBar)는 동일 날짜·동일 출처 URL이라도 서로 덮어쓰지 않는다.
+    """
+    grouped: dict[tuple[str, bool, str], ChartEvent] = {}
 
     for ev in events:
-        key = (ev.snapped_date, _normalize_url_key(ev.url))
+        is_risk = ev.event_type == "OFFICIAL_RISK"
+        key = (ev.snapped_date, is_risk, _normalize_url_key(ev.url))
         existing = grouped.get(key)
         if existing is None:
             grouped[key] = ev
@@ -354,7 +360,13 @@ def _deduplicate_chart_events(events: Sequence[ChartEvent]) -> list[ChartEvent]:
 
     deduped = sorted(
         grouped.values(),
-        key=lambda item: (item.snapped_date, item.original_date, item.label, item.url),
+        key=lambda item: (
+            item.snapped_date,
+            item.original_date,
+            1 if item.event_type == "OFFICIAL_RISK" else 0,
+            item.label,
+            item.url,
+        ),
     )
 
     return [
@@ -364,21 +376,662 @@ def _deduplicate_chart_events(events: Sequence[ChartEvent]) -> list[ChartEvent]:
 
 
 def _deduplicate_unmapped_evidences(items: Sequence[UnmappedEvidence]) -> list[UnmappedEvidence]:
-    """동일 (reason, url) 중복 unmapped_evidences를 정리하고 ID를 재부여한다."""
-    grouped: dict[tuple[str, str], UnmappedEvidence] = {}
+    """동일 사유·극성·날짜·URL·유사 라벨 중복 unmapped_evidences만 정리하고 ID를 재부여한다."""
+    deduped: list[UnmappedEvidence] = []
     for item in items:
-        key = (item.reason, _normalize_url_key(item.url))
-        existing = grouped.get(key)
-        if existing is None:
-            grouped[key] = item
-            continue
-        if EVENT_TYPE_PRIORITY.get(item.event_type, 0) > EVENT_TYPE_PRIORITY.get(existing.event_type, 0):
-            grouped[key] = item
+        item_is_risk = item.event_type == "OFFICIAL_RISK"
+        item_url_key = _normalize_url_key(item.url) if item.url else ""
+        matched_idx: int | None = None
+        for idx, existing in enumerate(deduped):
+            if existing.reason != item.reason:
+                continue
+            if (existing.event_type == "OFFICIAL_RISK") != item_is_risk:
+                continue
+            existing_url_key = _normalize_url_key(existing.url) if existing.url else ""
+            if item_url_key and existing_url_key:
+                if (
+                    item_url_key == existing_url_key
+                    and existing.original_date == item.original_date
+                    and _is_similar_event_label(existing.label, item.label, threshold=0.70)
+                ):
+                    matched_idx = idx
+                    break
+            elif not item_url_key and not existing_url_key:
+                if _is_similar_event_label(existing.label, item.label, threshold=0.75):
+                    matched_idx = idx
+                    break
+        if matched_idx is None:
+            deduped.append(item)
+        elif EVENT_TYPE_PRIORITY.get(item.event_type, 0) > EVENT_TYPE_PRIORITY.get(
+            deduped[matched_idx].event_type, 0
+        ):
+            deduped[matched_idx] = item
 
     return [
-        ev.model_copy(update={"event_id": f"unmapped-{idx}"})
-        for idx, ev in enumerate(grouped.values(), start=1)
+        ev.model_copy(update={"event_id": f"unm-{idx}"})
+        for idx, ev in enumerate(deduped, start=1)
     ]
+
+
+@dataclass(frozen=True)
+class PartitionedAuditItems:
+    """누락 0건 분할 불변식 및 1:1 event_id 연결이 완료된 최종 결과 번들."""
+
+    catalysts: list[CatalystEvidenceItem]
+    risks: list[RiskItem]
+    chart_events: list[ChartEvent]
+    unmapped_evidences: list[UnmappedEvidence]
+
+
+def _clean_and_deduplicate_source_catalysts(
+    catalysts: Sequence[CatalystEvidenceItem],
+    *,
+    allowed_urls: set[str] | None = None,
+) -> list[CatalystEvidenceItem]:
+    """원본 catalysts의 URL 검증·날짜 정규화 및 선행 중복 정리를 수행한다."""
+    cleaned: list[CatalystEvidenceItem] = []
+    for cat in catalysts:
+        raw_url = cat.url.strip() if isinstance(cat.url, str) else ""
+        if not raw_url.startswith(("http://", "https://")):
+            logger.warning(
+                format_log_error(
+                    "orchestrator",
+                    "InvalidCatalystUrlBlocked",
+                    f"Catalyst 비유효 URL 차단: {raw_url!r}",
+                )
+            )
+            continue
+        if allowed_urls is not None and raw_url not in allowed_urls:
+            logger.warning(
+                format_log_error(
+                    "orchestrator",
+                    "UnverifiedUrlBlocked",
+                    f"Catalyst 미검증 URL 차단: {raw_url}",
+                )
+            )
+            continue
+
+        norm_date = normalize_to_et_date(cat.original_date)
+        normalized_cat = cat.model_copy(
+            update={
+                "original_date": norm_date,
+                "url": raw_url,
+                "label": cat.label.strip(),
+                "summary": cat.summary.strip(),
+                "event_id": None,
+                "unmapped_reason": None,
+            }
+        )
+        cat_url_key = _normalize_url_key(raw_url)
+        matched_idx: int | None = None
+        for idx, existing in enumerate(cleaned):
+            same_date = existing.original_date == normalized_cat.original_date
+            same_url = _normalize_url_key(existing.url) == cat_url_key
+            if same_date and same_url and _is_similar_event_label(
+                existing.label, normalized_cat.label, threshold=0.55
+            ):
+                matched_idx = idx
+                break
+            if (
+                same_date
+                and existing.event_type == normalized_cat.event_type
+                and _is_similar_event_label(existing.label, normalized_cat.label, threshold=0.65)
+            ):
+                matched_idx = idx
+                break
+            if (
+                existing.event_type == normalized_cat.event_type
+                and _is_similar_event_label(existing.label, normalized_cat.label, threshold=0.75)
+            ):
+                matched_idx = idx
+                break
+
+        if matched_idx is None:
+            cleaned.append(normalized_cat)
+            continue
+
+        existing = cleaned[matched_idx]
+        if EVENT_TYPE_PRIORITY.get(normalized_cat.event_type, 0) > EVENT_TYPE_PRIORITY.get(
+            existing.event_type, 0
+        ) or (existing.original_date is None and normalized_cat.original_date is not None):
+            cleaned[matched_idx] = normalized_cat
+
+    return cleaned
+
+
+def _clean_and_deduplicate_source_risks(
+    risks: Sequence[RiskItem],
+    *,
+    allowed_urls: set[str] | None = None,
+) -> list[RiskItem]:
+    """원본 risks의 URL 검증·날짜 정규화 및 선행 중복 정리를 수행한다."""
+    cleaned: list[RiskItem] = []
+    for risk in risks:
+        raw_url = risk.url.strip() if isinstance(risk.url, str) and risk.url.strip() else None
+        if raw_url is not None:
+            if not raw_url.startswith(("http://", "https://")):
+                logger.warning(
+                    format_log_error(
+                        "orchestrator",
+                        "InvalidRiskUrlCleared",
+                        f"Risk 비유효 URL 제거(정량 리스크 전환): {raw_url!r}",
+                    )
+                )
+                raw_url = None
+            elif allowed_urls is not None and raw_url not in allowed_urls:
+                logger.warning(
+                    format_log_error(
+                        "orchestrator",
+                        "UnverifiedUrlBlocked",
+                        f"Risk 미검증 URL 제거(정량 리스크 전환): {raw_url}",
+                    )
+                )
+                raw_url = None
+
+        # 외부 기사 URL이 없는 정량 스냅샷 상시 점검 항목은 original_date=None으로 통일
+        norm_date = normalize_to_et_date(risk.original_date) if raw_url is not None else None
+        normalized_risk = risk.model_copy(
+            update={
+                "category": risk.category.strip(),
+                "original_date": norm_date,
+                "url": raw_url,
+                "label": risk.label.strip(),
+                "summary": risk.summary.strip(),
+                "event_id": None,
+                "unmapped_reason": None,
+            }
+        )
+
+        matched_idx: int | None = None
+        for idx, existing in enumerate(cleaned):
+            same_cat = existing.category.strip().upper() == normalized_risk.category.strip().upper()
+            same_date = existing.original_date == normalized_risk.original_date
+            if same_date and same_cat and _is_similar_event_label(
+                existing.label, normalized_risk.label, threshold=0.65
+            ):
+                matched_idx = idx
+                break
+            if same_cat and _is_similar_event_label(
+                existing.label, normalized_risk.label, threshold=0.75
+            ):
+                matched_idx = idx
+                break
+
+        if matched_idx is None:
+            cleaned.append(normalized_risk)
+            continue
+
+        existing = cleaned[matched_idx]
+        incoming_wins = RISK_SEVERITY_PRIORITY.get(normalized_risk.severity, 0) > RISK_SEVERITY_PRIORITY.get(
+            existing.severity, 0
+        ) or (existing.url is None and normalized_risk.url is not None)
+        if incoming_wins:
+            merged_url = normalized_risk.url or existing.url
+            merged_date = normalized_risk.original_date if merged_url else None
+            cleaned[matched_idx] = normalized_risk.model_copy(
+                update={"url": merged_url, "original_date": merged_date}
+            )
+
+    return cleaned
+
+
+def _verify_partition_invariant(partitioned: PartitionedAuditItems) -> list[str]:
+    """모든 catalysts·risks 항목이 chart_events 또는 unmapped_evidences 중 정확히 한 곳에 연결되었는지 검증한다."""
+    chart_ids = {ev.event_id for ev in partitioned.chart_events}
+    unmapped_by_id = {
+        ev.event_id: ev for ev in partitioned.unmapped_evidences if ev.event_id
+    }
+    violations: list[str] = []
+
+    for idx, cat in enumerate(partitioned.catalysts):
+        eid = cat.event_id
+        if not eid:
+            violations.append(f"catalyst[{idx}] '{cat.label}': event_id missing")
+            continue
+        in_chart = eid in chart_ids
+        in_unmapped = eid in unmapped_by_id
+        if cat.unmapped_reason is None:
+            if not in_chart or in_unmapped:
+                violations.append(
+                    f"catalyst[{idx}] '{cat.label}': expected chart_events[{eid}] only (in_chart={in_chart}, in_unmapped={in_unmapped})"
+                )
+        else:
+            if in_chart or not in_unmapped:
+                violations.append(
+                    f"catalyst[{idx}] '{cat.label}': expected unmapped_evidences[{eid}] only (in_chart={in_chart}, in_unmapped={in_unmapped})"
+                )
+            elif unmapped_by_id[eid].reason != cat.unmapped_reason:
+                violations.append(
+                    f"catalyst[{idx}] '{cat.label}': reason mismatch {cat.unmapped_reason} != {unmapped_by_id[eid].reason}"
+                )
+
+    for idx, risk in enumerate(partitioned.risks):
+        eid = risk.event_id
+        if not eid:
+            violations.append(f"risk[{idx}] '{risk.label}': event_id missing")
+            continue
+        in_chart = eid in chart_ids
+        in_unmapped = eid in unmapped_by_id
+        if risk.unmapped_reason is None:
+            if not in_chart or in_unmapped:
+                violations.append(
+                    f"risk[{idx}] '{risk.label}': expected chart_events[{eid}] only (in_chart={in_chart}, in_unmapped={in_unmapped})"
+                )
+        else:
+            if in_chart or not in_unmapped:
+                violations.append(
+                    f"risk[{idx}] '{risk.label}': expected unmapped_evidences[{eid}] only (in_chart={in_chart}, in_unmapped={in_unmapped})"
+                )
+            elif unmapped_by_id[eid].reason != risk.unmapped_reason:
+                violations.append(
+                    f"risk[{idx}] '{risk.label}': reason mismatch {risk.unmapped_reason} != {unmapped_by_id[eid].reason}"
+                )
+
+    if violations:
+        logger.error(
+            format_log_error(
+                "orchestrator",
+                "PartitionInvariantError",
+                "; ".join(violations),
+            )
+        )
+    return violations
+
+
+def _partition_and_link_items(
+    catalysts: Sequence[CatalystEvidenceItem],
+    risks: Sequence[RiskItem],
+    ohlcv: Sequence[OHLCVBar],
+    *,
+    allowed_urls: set[str] | None = None,
+) -> PartitionedAuditItems:
+    """누락 0건 분할 불변식을 보장하며 catalysts/risks와 chart_events/unmapped_evidences를 1:1 연결한다."""
+    clean_catalysts = _clean_and_deduplicate_source_catalysts(catalysts, allowed_urls=allowed_urls)
+    clean_risks = _clean_and_deduplicate_source_risks(risks, allowed_urls=allowed_urls)
+
+    # 각 원본 카드에 (kind, idx) 추적 슬롯을 붙여 1건씩 스냅 판정
+    chart_candidates: list[tuple[tuple[str, int], ChartEvent]] = []
+    unmapped_candidates: list[tuple[tuple[str, int], UnmappedEvidence]] = []
+
+    for idx, cat in enumerate(clean_catalysts):
+        snapped = snap_events_to_trading_days(
+            [
+                RawEventInput(
+                    original_date=cat.original_date,
+                    event_type=cat.event_type,
+                    label=cat.label,
+                    url=cat.url,
+                    summary=cat.summary,
+                )
+            ],
+            ohlcv,
+        )
+        if snapped.chart_events:
+            chart_candidates.append((("CAT", idx), snapped.chart_events[0]))
+        elif snapped.unmapped_evidences:
+            unmapped_candidates.append((("CAT", idx), snapped.unmapped_evidences[0]))
+
+    for idx, risk in enumerate(clean_risks):
+        snapped = snap_events_to_trading_days(
+            [
+                RawEventInput(
+                    original_date=risk.original_date,
+                    event_type="OFFICIAL_RISK",
+                    label=risk.label,
+                    url=risk.url,
+                    summary=risk.summary,
+                )
+            ],
+            ohlcv,
+        )
+        if snapped.chart_events:
+            chart_candidates.append((("RISK", idx), snapped.chart_events[0]))
+        elif snapped.unmapped_evidences:
+            unmapped_candidates.append((("RISK", idx), snapped.unmapped_evidences[0]))
+
+    # ChartEvent 병합: 극성(is_risk)을 분리해 호재(belowBar)와 악재(aboveBar) 상호 덮어쓰기 원천 차단
+    chart_buckets: list[tuple[ChartEvent, list[tuple[str, int]]]] = []
+    for ref, ev in chart_candidates:
+        ev_is_risk = ev.event_type == "OFFICIAL_RISK"
+        ev_url_key = _normalize_url_key(ev.url)
+        matched_bucket_idx: int | None = None
+        for b_idx, (existing, _refs) in enumerate(chart_buckets):
+            if existing.snapped_date != ev.snapped_date:
+                continue
+            if (existing.event_type == "OFFICIAL_RISK") != ev_is_risk:
+                continue
+            if _normalize_url_key(existing.url) == ev_url_key:
+                matched_bucket_idx = b_idx
+                break
+            if existing.event_type == ev.event_type and _is_similar_event_label(
+                existing.label, ev.label, threshold=0.75
+            ):
+                matched_bucket_idx = b_idx
+                break
+
+        if matched_bucket_idx is None:
+            chart_buckets.append((ev, [ref]))
+            continue
+
+        existing, refs = chart_buckets[matched_bucket_idx]
+        existing_prio = EVENT_TYPE_PRIORITY.get(existing.event_type, 0)
+        incoming_prio = EVENT_TYPE_PRIORITY.get(ev.event_type, 0)
+        primary, secondary = (ev, existing) if incoming_prio > existing_prio else (existing, ev)
+
+        is_non_trading = primary.is_non_trading_day or secondary.is_non_trading_day
+        if primary.is_non_trading_day:
+            orig_date = primary.original_date
+            nt_note = primary.non_trading_note
+        elif secondary.is_non_trading_day:
+            orig_date = secondary.original_date
+            nt_note = secondary.non_trading_note
+        else:
+            orig_date = primary.original_date
+            nt_note = None
+
+        merged_ev = ChartEvent(
+            event_id=primary.event_id,
+            snapped_date=primary.snapped_date,
+            original_date=orig_date,
+            is_non_trading_day=is_non_trading,
+            non_trading_note=nt_note,
+            event_type=primary.event_type,
+            label=_merge_event_labels(primary.label, secondary.label),
+            url=primary.url,
+        )
+        refs.append(ref)
+        chart_buckets[matched_bucket_idx] = (merged_ev, refs)
+
+    chart_buckets.sort(
+        key=lambda pair: (
+            pair[0].snapped_date,
+            pair[0].original_date,
+            1 if pair[0].event_type == "OFFICIAL_RISK" else 0,
+            pair[0].label,
+            pair[0].url,
+        )
+    )
+
+    final_chart_events: list[ChartEvent] = []
+    cat_links: dict[int, tuple[str, UnmappedReason | None]] = {}
+    risk_links: dict[int, tuple[str, UnmappedReason | None]] = {}
+
+    for seq_idx, (ev, refs) in enumerate(chart_buckets, start=1):
+        final_id = f"evt-{seq_idx}"
+        final_chart_events.append(ev.model_copy(update={"event_id": final_id}))
+        for kind, item_idx in refs:
+            if kind == "CAT":
+                cat_links[item_idx] = (final_id, None)
+            else:
+                risk_links[item_idx] = (final_id, None)
+
+    # UnmappedEvidence 병합: 사유·극성·날짜·URL·라벨을 구분해 서로 다른 항목이 합쳐져 증발하지 않도록 보호
+    unmapped_buckets: list[tuple[UnmappedEvidence, list[tuple[str, int]]]] = []
+    for ref, item in unmapped_candidates:
+        item_is_risk = item.event_type == "OFFICIAL_RISK"
+        item_url_key = _normalize_url_key(item.url) if item.url else ""
+        matched_bucket_idx = None
+        for b_idx, (existing, _refs) in enumerate(unmapped_buckets):
+            if existing.reason != item.reason:
+                continue
+            if (existing.event_type == "OFFICIAL_RISK") != item_is_risk:
+                continue
+            existing_url_key = _normalize_url_key(existing.url) if existing.url else ""
+            if item_url_key and existing_url_key:
+                if (
+                    item_url_key == existing_url_key
+                    and existing.original_date == item.original_date
+                    and _is_similar_event_label(existing.label, item.label, threshold=0.70)
+                ):
+                    matched_bucket_idx = b_idx
+                    break
+            elif not item_url_key and not existing_url_key:
+                if _is_similar_event_label(existing.label, item.label, threshold=0.75):
+                    matched_bucket_idx = b_idx
+                    break
+
+        if matched_bucket_idx is None:
+            unmapped_buckets.append((item, [ref]))
+            continue
+
+        existing, refs = unmapped_buckets[matched_bucket_idx]
+        chosen = (
+            item
+            if EVENT_TYPE_PRIORITY.get(item.event_type, 0) > EVENT_TYPE_PRIORITY.get(existing.event_type, 0)
+            else existing
+        )
+        refs.append(ref)
+        unmapped_buckets[matched_bucket_idx] = (chosen, refs)
+
+    final_unmapped: list[UnmappedEvidence] = []
+    for seq_idx, (ev, refs) in enumerate(unmapped_buckets, start=1):
+        final_id = f"unm-{seq_idx}"
+        final_unmapped.append(ev.model_copy(update={"event_id": final_id}))
+        for kind, item_idx in refs:
+            if kind == "CAT":
+                cat_links[item_idx] = (final_id, ev.reason)
+            else:
+                risk_links[item_idx] = (final_id, ev.reason)
+
+    linked_catalysts = [
+        cat.model_copy(
+            update={
+                "event_id": cat_links[idx][0],
+                "unmapped_reason": cat_links[idx][1],
+            }
+        )
+        for idx, cat in enumerate(clean_catalysts)
+    ]
+    linked_risks = [
+        risk.model_copy(
+            update={
+                "event_id": risk_links[idx][0],
+                "unmapped_reason": risk_links[idx][1],
+            }
+        )
+        for idx, risk in enumerate(clean_risks)
+    ]
+
+    partitioned = PartitionedAuditItems(
+        catalysts=linked_catalysts,
+        risks=linked_risks,
+        chart_events=final_chart_events,
+        unmapped_evidences=final_unmapped,
+    )
+    _verify_partition_invariant(partitioned)
+    return partitioned
+
+
+def _ensure_partition_links_on_cached_result(result: AnalysisResult) -> AnalysisResult:
+    """구버전 BigQuery 캐시 JSON(event_id 미보유) 로드 시 누락 없이 1:1 식별자를 보정한다."""
+    needs_repair = any(
+        not item.event_id for item in [*result.catalysts, *result.risks, *result.unmapped_evidences]
+    )
+    if not needs_repair:
+        return result
+
+    chart_events = list(result.chart_events)
+    unmapped_list: list[UnmappedEvidence] = []
+    used_unm_ids: set[str] = set()
+    for idx, item in enumerate(result.unmapped_evidences, start=1):
+        uid = (item.event_id or "").strip() or f"unm-{idx}"
+        while uid in used_unm_ids:
+            uid = f"unm-{len(used_unm_ids) + 1}"
+        used_unm_ids.add(uid)
+        unmapped_list.append(item.model_copy(update={"event_id": uid}))
+
+    next_unm_seq = len(unmapped_list) + 1
+
+    def _find_chart_match(
+        *,
+        is_risk: bool,
+        orig_date: str | None,
+        url: str | None,
+        label: str,
+    ) -> str | None:
+        url_key = _normalize_url_key(url) if url else ""
+        if not url_key:
+            return None
+        for ev in chart_events:
+            if (ev.event_type == "OFFICIAL_RISK") != is_risk:
+                continue
+            if _normalize_url_key(ev.url) == url_key and (
+                not orig_date or ev.original_date == orig_date or ev.snapped_date == orig_date
+            ):
+                return ev.event_id
+        for ev in chart_events:
+            if (ev.event_type == "OFFICIAL_RISK") != is_risk:
+                continue
+            if orig_date and (ev.original_date == orig_date or ev.snapped_date == orig_date):
+                if _is_similar_event_label(ev.label, label, threshold=0.55):
+                    return ev.event_id
+        return None
+
+    def _find_or_create_unmapped(
+        *,
+        is_risk: bool,
+        event_type: EventType,
+        orig_date: str | None,
+        url: str | None,
+        label: str,
+    ) -> tuple[str, UnmappedReason]:
+        nonlocal next_unm_seq
+        url_key = _normalize_url_key(url) if url else ""
+        for ev in unmapped_list:
+            if (ev.event_type == "OFFICIAL_RISK") != is_risk:
+                continue
+            ev_url_key = _normalize_url_key(ev.url) if ev.url else ""
+            if url_key and ev_url_key == url_key and (
+                ev.original_date == orig_date or _is_similar_event_label(ev.label, label, threshold=0.65)
+            ):
+                return str(ev.event_id), ev.reason
+            if not url_key and not ev_url_key and _is_similar_event_label(ev.label, label, threshold=0.75):
+                return str(ev.event_id), ev.reason
+
+        uid = f"unm-{next_unm_seq}"
+        while uid in used_unm_ids:
+            next_unm_seq += 1
+            uid = f"unm-{next_unm_seq}"
+        next_unm_seq += 1
+        used_unm_ids.add(uid)
+        safe_url = url if url and url.startswith(("http://", "https://")) else None
+        note = (
+            "특정 발생일 또는 외부 검증 출처 링크가 없는 정량·상시 점검 항목으로 차트 마커에서 제외되었습니다."
+            if safe_url is None
+            else "기존 캐시 결과에서 차트 마커에 매핑되지 않은 근거 자료입니다."
+        )
+        new_ev = UnmappedEvidence(
+            event_id=uid,
+            reason="UNDATED",
+            original_date=orig_date if safe_url else None,
+            event_type=event_type,
+            label=label,
+            url=safe_url,
+            note=note,
+        )
+        unmapped_list.append(new_ev)
+        return uid, new_ev.reason
+
+    repaired_catalysts: list[CatalystEvidenceItem] = []
+    for cat in result.catalysts:
+        norm_date = normalize_to_et_date(cat.original_date)
+        if cat.event_id:
+            repaired_catalysts.append(cat.model_copy(update={"original_date": norm_date}))
+            continue
+        matched_chart_id = _find_chart_match(
+            is_risk=False,
+            orig_date=norm_date,
+            url=cat.url,
+            label=cat.label,
+        )
+        if matched_chart_id:
+            repaired_catalysts.append(
+                cat.model_copy(
+                    update={
+                        "original_date": norm_date,
+                        "event_id": matched_chart_id,
+                        "unmapped_reason": None,
+                    }
+                )
+            )
+        else:
+            uid, reason = _find_or_create_unmapped(
+                is_risk=False,
+                event_type=cat.event_type,
+                orig_date=norm_date,
+                url=cat.url,
+                label=cat.label,
+            )
+            repaired_catalysts.append(
+                cat.model_copy(
+                    update={
+                        "original_date": norm_date,
+                        "event_id": uid,
+                        "unmapped_reason": reason,
+                    }
+                )
+            )
+
+    repaired_risks: list[RiskItem] = []
+    for risk in result.risks:
+        clean_url = risk.url.strip() if isinstance(risk.url, str) and risk.url.strip() else None
+        norm_date = normalize_to_et_date(risk.original_date) if clean_url else None
+        if risk.event_id:
+            repaired_risks.append(risk.model_copy(update={"original_date": norm_date, "url": clean_url}))
+            continue
+        matched_chart_id = _find_chart_match(
+            is_risk=True,
+            orig_date=norm_date,
+            url=clean_url,
+            label=risk.label,
+        )
+        if matched_chart_id:
+            repaired_risks.append(
+                risk.model_copy(
+                    update={
+                        "original_date": norm_date,
+                        "url": clean_url,
+                        "event_id": matched_chart_id,
+                        "unmapped_reason": None,
+                    }
+                )
+            )
+        else:
+            uid, reason = _find_or_create_unmapped(
+                is_risk=True,
+                event_type="OFFICIAL_RISK",
+                orig_date=norm_date,
+                url=clean_url,
+                label=risk.label,
+            )
+            repaired_risks.append(
+                risk.model_copy(
+                    update={
+                        "original_date": norm_date,
+                        "url": clean_url,
+                        "event_id": uid,
+                        "unmapped_reason": reason,
+                    }
+                )
+            )
+
+    repaired = result.model_copy(
+        update={
+            "catalysts": repaired_catalysts,
+            "risks": repaired_risks,
+            "chart_events": chart_events,
+            "unmapped_evidences": unmapped_list,
+        }
+    )
+    _verify_partition_invariant(
+        PartitionedAuditItems(
+            catalysts=repaired.catalysts,
+            risks=repaired.risks,
+            chart_events=repaired.chart_events,
+            unmapped_evidences=repaired.unmapped_evidences,
+        )
+    )
+    return repaired
 
 
 def _merge_summary_lines(
@@ -629,117 +1282,32 @@ def _merge_analysis_results(
     base: AnalysisResult,
     incoming_catalysts: Sequence[CatalystEvidenceItem],
     incoming_risks: Sequence[RiskItem],
-    incoming_chart_events: Sequence[ChartEvent],
-    incoming_unmapped: Sequence[UnmappedEvidence],
+    ohlcv: Sequence[OHLCVBar],
     incoming_audit_lines: Sequence[str],
     incoming_catalyst_lines: Sequence[str],
     incoming_risk_level: RiskLevel,
     incoming_reinvestigated: bool,
     analyzed_at_iso: str,
+    incoming_allowed_urls: set[str] | None = None,
 ) -> AnalysisResult:
-    """기존 결과와 신규 탐색 결과를 URL이 아닌 날짜·유형·제목 유사도 기준으로 병합·중복 제거한다."""
-    merged_chart_events: list[ChartEvent] = list(base.chart_events)
-    for new_ev in incoming_chart_events:
-        matched_idx: int | None = None
-        for idx, existing in enumerate(merged_chart_events):
-            if existing.snapped_date != new_ev.snapped_date:
-                continue
-            if existing.event_type == new_ev.event_type and _is_similar_event_label(
-                existing.label, new_ev.label
-            ):
-                matched_idx = idx
-                break
-            if existing.event_type != new_ev.event_type and _is_similar_event_label(
-                existing.label, new_ev.label, threshold=0.70
-            ):
-                matched_idx = idx
-                break
-
-        if matched_idx is None:
-            merged_chart_events.append(new_ev)
-            continue
-
-        existing = merged_chart_events[matched_idx]
-        existing_prio = EVENT_TYPE_PRIORITY.get(existing.event_type, 0)
-        new_prio = EVENT_TYPE_PRIORITY.get(new_ev.event_type, 0)
-        if new_prio > existing_prio:
-            merged_chart_events[matched_idx] = new_ev
-
-    merged_chart_events.sort(
-        key=lambda item: (item.snapped_date, item.original_date, item.label, item.url)
+    """기존 결과와 신규 탐색 결과를 병합한 뒤, 최종 (catalysts, risks) 기준으로 chart_events·unmapped_evidences를 일관 재구성한다."""
+    verified_incoming_catalysts = _clean_and_deduplicate_source_catalysts(
+        incoming_catalysts,
+        allowed_urls=incoming_allowed_urls,
     )
-    final_chart_events = [
-        item.model_copy(update={"event_id": f"evt-{idx}"})
-        for idx, item in enumerate(merged_chart_events, start=1)
-    ]
+    verified_incoming_risks = _clean_and_deduplicate_source_risks(
+        incoming_risks,
+        allowed_urls=incoming_allowed_urls,
+    )
 
-    merged_catalysts: list[CatalystEvidenceItem] = list(base.catalysts)
-    for cat in incoming_catalysts:
-        dup = any(
-            (
-                existing.event_type == cat.event_type
-                and existing.original_date == cat.original_date
-                and _is_similar_event_label(existing.label, cat.label)
-            )
-            or (
-                existing.event_type == cat.event_type
-                and _is_similar_event_label(existing.label, cat.label, threshold=0.75)
-            )
-            for existing in merged_catalysts
-        )
-        if not dup:
-            merged_catalysts.append(cat)
+    partitioned = _partition_and_link_items(
+        catalysts=[*base.catalysts, *verified_incoming_catalysts],
+        risks=[*base.risks, *verified_incoming_risks],
+        ohlcv=ohlcv,
+        allowed_urls=None,
+    )
 
-    merged_risks: list[RiskItem] = list(base.risks)
-    for risk in incoming_risks:
-        matched_risk_idx: int | None = None
-        for idx, existing in enumerate(merged_risks):
-            if (
-                existing.original_date == risk.original_date
-                and existing.category.strip().upper() == risk.category.strip().upper()
-                and _is_similar_event_label(existing.label, risk.label)
-            ):
-                matched_risk_idx = idx
-                break
-            if (
-                existing.category.strip().upper() == risk.category.strip().upper()
-                and _is_similar_event_label(existing.label, risk.label, threshold=0.75)
-            ):
-                matched_risk_idx = idx
-                break
-        if matched_risk_idx is None:
-            merged_risks.append(risk)
-        else:
-            existing_risk = merged_risks[matched_risk_idx]
-            if RISK_SEVERITY_PRIORITY.get(risk.severity, 0) > RISK_SEVERITY_PRIORITY.get(
-                existing_risk.severity, 0
-            ):
-                merged_risks[matched_risk_idx] = risk
-
-    merged_unmapped: list[UnmappedEvidence] = []
-    for item in [*base.unmapped_evidences, *incoming_unmapped]:
-        already_on_chart = any(
-            (ev.original_date == item.original_date or ev.snapped_date == item.original_date)
-            and _is_similar_event_label(ev.label, item.label, threshold=0.60)
-            for ev in final_chart_events
-        )
-        if already_on_chart:
-            continue
-        dup = any(
-            existing.reason == item.reason
-            and existing.event_type == item.event_type
-            and _is_similar_event_label(existing.label, item.label)
-            for existing in merged_unmapped
-        )
-        if not dup:
-            merged_unmapped.append(item)
-
-    final_unmapped = [
-        ev.model_copy(update={"event_id": f"unmapped-{idx}"})
-        for idx, ev in enumerate(merged_unmapped, start=1)
-    ]
-
-    merged_has_official = any(cat.event_type == "OFFICIAL" for cat in merged_catalysts)
+    merged_has_official = any(cat.event_type == "OFFICIAL" for cat in partitioned.catalysts)
     base_non_verdict_lines = [
         line for line in base.summary_lines if line.strip() != NO_OFFICIAL_CATALYST_VERDICT
     ]
@@ -763,10 +1331,10 @@ def _merge_analysis_results(
         ticker=base.ticker,
         risk_level=resolved_risk,
         summary_lines=merged_summary_lines,
-        catalysts=merged_catalysts,
-        risks=merged_risks,
-        chart_events=final_chart_events,
-        unmapped_evidences=final_unmapped,
+        catalysts=partitioned.catalysts,
+        risks=partitioned.risks,
+        chart_events=partitioned.chart_events,
+        unmapped_evidences=partitioned.unmapped_evidences,
         reinvestigated=base.reinvestigated or incoming_reinvestigated,
         cached=False,
         analyzed_at=analyzed_at_iso,
@@ -837,7 +1405,8 @@ async def analyze_ticker_stream(
             if cached_record is not None:
                 parsed_cached = _parse_stored_analysis_result(cached_record.report_json)
                 if parsed_cached is not None:
-                    cached_result = parsed_cached.model_copy(
+                    repaired_cached = _ensure_partition_links_on_cached_result(parsed_cached)
+                    cached_result = repaired_cached.model_copy(
                         update={
                             "cached": True,
                             "analyzed_at": cached_record.created_at_iso,
@@ -1159,44 +1728,53 @@ async def analyze_ticker_stream(
             },
         }
         evidence_map = catalog.as_map()
-        raw_events = _build_raw_events_from_verified(verification, evidence_map)
-        snapped = snap_events_to_trading_days(raw_events, chart.ohlcv)
-        deduped_chart_events = _deduplicate_chart_events(snapped.chart_events)
-        deduped_unmapped = _deduplicate_unmapped_evidences(snapped.unmapped_evidences)
-
+        allowed_urls = {entry.url for entry in evidence_map.values()}
         analyzed_at_iso = datetime.now(timezone.utc).isoformat()
-        final_risk_level = _resolve_final_risk_level(
-            audit_output.risk_level,
-            has_official=verification.has_verified_official_catalyst,
-        )
 
         if effective_mode == "append" and base_result is not None:
+            final_risk_level = _resolve_final_risk_level(
+                audit_output.risk_level,
+                has_official=verification.has_verified_official_catalyst,
+            )
             result = _merge_analysis_results(
                 base=base_result,
                 incoming_catalysts=verification.verified_catalysts,
                 incoming_risks=verification.verified_risks,
-                incoming_chart_events=deduped_chart_events,
-                incoming_unmapped=deduped_unmapped,
+                ohlcv=chart.ohlcv,
                 incoming_audit_lines=audit_output.summary_lines,
                 incoming_catalyst_lines=catalyst_output.summary_lines,
                 incoming_risk_level=final_risk_level,
                 incoming_reinvestigated=reinvestigated,
                 analyzed_at_iso=analyzed_at_iso,
+                incoming_allowed_urls=allowed_urls,
             )
         else:
+            partitioned = _partition_and_link_items(
+                catalysts=verification.verified_catalysts,
+                risks=verification.verified_risks,
+                ohlcv=chart.ohlcv,
+                allowed_urls=allowed_urls,
+            )
+            has_official_after_partition = any(
+                cat.event_type == "OFFICIAL" for cat in partitioned.catalysts
+            )
+            final_risk_level = _resolve_final_risk_level(
+                audit_output.risk_level,
+                has_official=has_official_after_partition,
+            )
             final_summary_lines = _merge_summary_lines(
                 audit_lines=audit_output.summary_lines,
                 catalyst_lines=catalyst_output.summary_lines,
-                has_official=verification.has_verified_official_catalyst,
+                has_official=has_official_after_partition,
             )
             result = AnalysisResult(
                 ticker=ticker,
                 risk_level=final_risk_level,
                 summary_lines=final_summary_lines,
-                catalysts=verification.verified_catalysts,
-                risks=verification.verified_risks,
-                chart_events=deduped_chart_events,
-                unmapped_evidences=deduped_unmapped,
+                catalysts=partitioned.catalysts,
+                risks=partitioned.risks,
+                chart_events=partitioned.chart_events,
+                unmapped_evidences=partitioned.unmapped_evidences,
                 reinvestigated=reinvestigated,
                 cached=False,
                 analyzed_at=analyzed_at_iso,
@@ -1329,11 +1907,30 @@ def _cli_main(argv: list[str]) -> int:
         level=logging.INFO,
         format="%(asctime)s %(levelname)s %(message)s",
     )
-    ticker = argv[1] if len(argv) > 1 else "NVDA"
-    print(f"=== Vettix Orchestrator Standalone CLI ({ticker}) ===")
+    ticker = "NVDA"
+    mode = "default"
+    args = argv[1:]
+    idx = 0
+    positional_seen = False
+    while idx < len(args):
+        arg = args[idx]
+        if arg == "--mode" and idx + 1 < len(args):
+            mode = args[idx + 1]
+            idx += 2
+            continue
+        if arg.startswith("--mode="):
+            mode = arg.split("=", 1)[1]
+            idx += 1
+            continue
+        if not arg.startswith("-") and not positional_seen:
+            ticker = arg
+            positional_seen = True
+        idx += 1
+
+    print(f"=== Vettix Orchestrator Standalone CLI ({ticker}, mode={mode}) ===")
 
     try:
-        summary = asyncio.run(run_analysis(ticker, verbose=True))
+        summary = asyncio.run(run_analysis(ticker, mode=mode, verbose=True))
     except VettixError as exc:
         print(f"\n[ERROR] {exc.code}: {exc.message}")
         return 1
@@ -1342,9 +1939,18 @@ def _cli_main(argv: list[str]) -> int:
         return 1
 
     res = summary.result
+    violations = _verify_partition_invariant(
+        PartitionedAuditItems(
+            catalysts=res.catalysts,
+            risks=res.risks,
+            chart_events=res.chart_events,
+            unmapped_evidences=res.unmapped_evidences,
+        )
+    )
     print("\n=== 실행 요약 ===")
     print(f"  analysis_id           : {summary.analysis_id}")
     print(f"  ticker                : {res.ticker}")
+    print(f"  mode / cached         : {mode} / {res.cached}")
     print(f"  chart_window          : {summary.chart_start_date} ~ {summary.chart_end_date}")
     print(f"  inflection_dates      : {summary.inflection_dates}")
     print(f"  ticker_news_count     : {summary.ticker_news_count}")
@@ -1359,10 +1965,13 @@ def _cli_main(argv: list[str]) -> int:
     print(f"  risks count           : {len(res.risks)}")
     print(f"  chart_events count    : {len(res.chart_events)}")
     print(f"  unmapped_evidences    : {len(res.unmapped_evidences)}")
+    print(
+        f"  partition_invariant   : {'PASS (0 orphans)' if not violations else 'FAIL: ' + '; '.join(violations)}"
+    )
 
     print("\n=== 최종 AnalysisResult JSON ===")
     print(json.dumps(res.model_dump(), ensure_ascii=False, indent=2))
-    return 0
+    return 0 if not violations else 2
 
 
 if __name__ == "__main__":

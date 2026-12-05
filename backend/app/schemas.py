@@ -96,7 +96,7 @@ class RawEventInput(BaseModel):
     original_date: str | None = None
     event_type: EventType
     label: str
-    url: str
+    url: str | None = None
     source: str | None = None
     summary: str | None = None
 
@@ -117,12 +117,12 @@ class ChartEvent(BaseModel):
 class UnmappedEvidence(BaseModel):
     """차트 마커로 매핑할 수 없는 근거 자료 분리 스키마."""
 
-    event_id: str
+    event_id: str | None = None
     reason: UnmappedReason
     original_date: str | None = None
     event_type: EventType
     label: str
-    url: str
+    url: str | None = None
     note: str | None = None
 
 
@@ -162,6 +162,11 @@ class CatalystEvidenceItem(BaseModel):
     label: str
     summary: str
     url: str
+    event_id: str | None = None
+    unmapped_reason: UnmappedReason | None = None
+
+
+CatalystItem = CatalystEvidenceItem
 
 
 class CatalystReport(BaseModel):
@@ -181,6 +186,8 @@ class RiskItem(BaseModel):
     label: str
     summary: str
     url: str | None = None
+    event_id: str | None = None
+    unmapped_reason: UnmappedReason | None = None
 
 
 class AuditReport(BaseModel):

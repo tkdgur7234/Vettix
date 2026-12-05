@@ -101,6 +101,14 @@ BLOCKED_CRYPTO_SUFFIXES: tuple[str, ...] = (
 BLOCKED_NON_US_EXCHANGE_SUFFIX_RE = re.compile(r"\.[A-Z]{1,4}$")
 VALID_TICKER_CHARS_RE = re.compile(r"^[A-Z0-9][A-Z0-9.\-]{0,14}$")
 ISO_DATE_ONLY_RE = re.compile(r"^\d{4}-\d{2}-\d{2}$")
+LEADING_DATE_RE = re.compile(r"^(\d{4})[-/.](\d{2})[-/.](\d{2})(?:$|[T\s(\[,.])")
+EXPLICIT_TZ_TIMESTAMP_RE = re.compile(
+    r"^\d{4}-\d{2}-\d{2}[T\s](\d{2}):(\d{2})(?::(\d{2})(?:\.\d+)?)?(?:Z|[+-]\d{2}:?\d{2})$",
+    re.IGNORECASE,
+)
+INVALID_DATE_TOKENS: frozenset[str] = frozenset(
+    {"", "null", "none", "n/a", "na", "unknown", "undated", "미확인", "날짜미확인", "날짜 미확인", "-"}
+)
 
 
 def normalize_and_prevalidate_ticker(raw_ticker: str) -> str:
@@ -804,8 +812,14 @@ def _normalize_to_et_iso(raw_date: str | datetime | int | float | None) -> str |
     return None
 
 
-def normalize_to_et_date(raw_date: str | datetime | int | float | None) -> str | None:
-    """날짜·타임스탬프를 미국 동부시간(ET, America/New_York) 기준 'YYYY-MM-DD'로 정규화한다."""
+def normalize_to_et_date(raw_date: str | datetime | date | int | float | None) -> str | None:
+    """날짜·타임스탬프를 미국 동부시간(ET, America/New_York) 기준 'YYYY-MM-DD'로 정규화한다.
+
+    - 실제 비자정 타임스탬프(Z 또는 ±HH:MM 포함)는 ET 기준 날짜로 변환한다.
+    - 자정 UTC('T00:00:00Z'), 타임존 없는 'YYYY-MM-DDTHH:MM:SS', 'YYYY-MM-DD (ET)',
+      'YYYY.MM.DD', 'YYYY/MM/DD' 선두 패턴은 날짜 역전 없이 앞 10자리 날짜를 추출·검증한다.
+    - 파싱 불가 문자열 또는 유효하지 않은 달력 날짜(예: 2026-02-30)는 None을 반환한다.
+    """
     if raw_date is None or isinstance(raw_date, bool):
         return None
 
@@ -828,15 +842,30 @@ def normalize_to_et_date(raw_date: str | datetime | int | float | None) -> str |
 
     if isinstance(raw_date, str):
         cleaned = raw_date.strip()
-        if not cleaned:
+        if not cleaned or cleaned.lower() in INVALID_DATE_TOKENS:
             return None
-        if ISO_DATE_ONLY_RE.match(cleaned):
+
+        tz_match = EXPLICIT_TZ_TIMESTAMP_RE.match(cleaned)
+        if tz_match is not None:
+            hh, mm, ss = tz_match.group(1), tz_match.group(2), tz_match.group(3) or "00"
+            if (hh, mm, ss) != ("00", "00", "00"):
+                try:
+                    iso_str = cleaned[:-1] + "+00:00" if cleaned.upper().endswith("Z") else cleaned
+                    dt = datetime.fromisoformat(iso_str)
+                    return dt.astimezone(ET_ZONE).strftime("%Y-%m-%d")
+                except ValueError:
+                    return None
+
+        leading_match = LEADING_DATE_RE.match(cleaned)
+        if leading_match is not None:
+            candidate = f"{leading_match.group(1)}-{leading_match.group(2)}-{leading_match.group(3)}"
             try:
-                return date.fromisoformat(cleaned).strftime("%Y-%m-%d")
+                return date.fromisoformat(candidate).strftime("%Y-%m-%d")
             except ValueError:
                 return None
+
         try:
-            iso_str = cleaned[:-1] + "+00:00" if cleaned.endswith("Z") else cleaned
+            iso_str = cleaned[:-1] + "+00:00" if cleaned.upper().endswith("Z") else cleaned
             dt = datetime.fromisoformat(iso_str)
             dt_et = dt.replace(tzinfo=ET_ZONE) if dt.tzinfo is None else dt.astimezone(ET_ZONE)
             return dt_et.strftime("%Y-%m-%d")
@@ -852,6 +881,7 @@ def snap_events_to_trading_days(
 ) -> SnapEventsResult:
     """순수 Python 비거래일 날짜 보정기 (ZoneInfo('America/New_York') 기준).
 
+    - 검증된 http(s) URL 미보유(정량/상시 리스크 등) -> 차트 마커 제외, unmapped_evidences (reason='UNDATED')
     - 날짜 미확인 -> unmapped_evidences (reason='UNDATED')
     - original_date < ohlcv[0].time -> 첫 거래일 억지 스냅 금지, unmapped_evidences (reason='OUT_OF_CHART_RANGE')
     - original_date > ohlcv[-1].time -> 직후 거래일 미도래, unmapped_evidences (reason='FUTURE_NON_TRADING_DAY')
@@ -860,21 +890,37 @@ def snap_events_to_trading_days(
     """
     trading_dates = sorted({bar.time for bar in ohlcv})
 
-    staged_chart: list[tuple[str, str, bool, str | None, RawEventInput]] = []
+    staged_chart: list[tuple[str, str, bool, str | None, RawEventInput, str]] = []
     unmapped: list[UnmappedEvidence] = []
 
     for event in events:
         et_date = normalize_to_et_date(event.original_date)
+        clean_url = event.url.strip() if isinstance(event.url, str) else ""
+        has_valid_http_url = clean_url.startswith(("http://", "https://"))
 
-        if et_date is None or not trading_dates:
+        if not has_valid_http_url:
             unmapped.append(
                 UnmappedEvidence(
-                    event_id=f"unmapped-{len(unmapped) + 1}",
+                    event_id=f"unm-{len(unmapped) + 1}",
                     reason="UNDATED",
                     original_date=et_date,
                     event_type=event.event_type,
                     label=event.label,
-                    url=event.url,
+                    url=None,
+                    note="특정 발생일 또는 외부 검증 출처 링크가 없는 정량·상시 점검 항목으로 차트 마커에서 제외되었습니다.",
+                )
+            )
+            continue
+
+        if et_date is None or not trading_dates:
+            unmapped.append(
+                UnmappedEvidence(
+                    event_id=f"unm-{len(unmapped) + 1}",
+                    reason="UNDATED",
+                    original_date=et_date,
+                    event_type=event.event_type,
+                    label=event.label,
+                    url=clean_url,
                     note="발생일 미확인으로 차트 마커 매핑 제외"
                     if et_date is None
                     else "차트 거래일 데이터 부재로 매핑 제외",
@@ -885,12 +931,12 @@ def snap_events_to_trading_days(
         if et_date < trading_dates[0]:
             unmapped.append(
                 UnmappedEvidence(
-                    event_id=f"unmapped-{len(unmapped) + 1}",
+                    event_id=f"unm-{len(unmapped) + 1}",
                     reason="OUT_OF_CHART_RANGE",
                     original_date=et_date,
                     event_type=event.event_type,
                     label=event.label,
-                    url=event.url,
+                    url=clean_url,
                     note=f"차트 시작일({trading_dates[0]}) 이전 과거 이벤트 (첫 거래일 스냅 금지)",
                 )
             )
@@ -899,12 +945,12 @@ def snap_events_to_trading_days(
         if et_date > trading_dates[-1]:
             unmapped.append(
                 UnmappedEvidence(
-                    event_id=f"unmapped-{len(unmapped) + 1}",
+                    event_id=f"unm-{len(unmapped) + 1}",
                     reason="FUTURE_NON_TRADING_DAY",
                     original_date=et_date,
                     event_type=event.event_type,
                     label=event.label,
-                    url=event.url,
+                    url=clean_url,
                     note=f"차트 마지막 거래일({trading_dates[-1]}) 이후 발생 (직후 거래일 미도래)",
                 )
             )
@@ -913,11 +959,11 @@ def snap_events_to_trading_days(
         idx = bisect_left(trading_dates, et_date)
         snapped = trading_dates[idx]
         if snapped == et_date:
-            staged_chart.append((snapped, et_date, False, None, event))
+            staged_chart.append((snapped, et_date, False, None, event, clean_url))
         else:
-            staged_chart.append((snapped, et_date, True, NON_TRADING_NOTE, event))
+            staged_chart.append((snapped, et_date, True, NON_TRADING_NOTE, event, clean_url))
 
-    staged_chart.sort(key=lambda item: (item[0], item[1], item[4].label, item[4].url))
+    staged_chart.sort(key=lambda item: (item[0], item[1], item[4].label, item[5]))
 
     chart_events = [
         ChartEvent(
@@ -928,9 +974,9 @@ def snap_events_to_trading_days(
             non_trading_note=note,
             event_type=ev.event_type,
             label=ev.label,
-            url=ev.url,
+            url=clean_url,
         )
-        for index, (snapped, orig, is_non_trading, note, ev) in enumerate(staged_chart, start=1)
+        for index, (snapped, orig, is_non_trading, note, ev, clean_url) in enumerate(staged_chart, start=1)
     ]
 
     return SnapEventsResult(

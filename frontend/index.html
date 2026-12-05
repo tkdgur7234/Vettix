@@ -1182,6 +1182,7 @@
         activeEvidenceTab: "ALL", // ALL | EVENTS | CATALYSTS | RISKS | UNMAPPED
         eventsById: new Map(),
         eventsBySnappedDate: new Map(),
+        unmappedById: new Map(),
         selectedMarkerId: null,
         isMarqueePaused: false,
         highlightTimer: null,
@@ -1761,6 +1762,7 @@
         state.rawChartEvents = [];
         state.eventsById.clear();
         state.eventsBySnappedDate.clear();
+        state.unmappedById.clear();
         state.selectedMarkerId = null;
         state.pageState = "INITIAL";
         state.analysisState = "IDLE";
@@ -1993,6 +1995,7 @@
         destroyChart();
         state.eventsById.clear();
         state.eventsBySnappedDate.clear();
+        state.unmappedById.clear();
         state.rawChartEvents = [];
         state.selectedMarkerId = null;
         syncMarkerFilterUI();
@@ -2357,8 +2360,23 @@
         }
       }
 
+      function extractLeadingIsoDate(rawDate) {
+        if (typeof rawDate !== "string") {
+          return "";
+        }
+        const trimmed = rawDate.trim();
+        if (!trimmed) {
+          return "";
+        }
+        const m = trimmed.match(/^(\d{4})[-/.](\d{2})[-/.](\d{2})(?:$|[T\s(\[,.])/);
+        if (!m) {
+          return "";
+        }
+        return m[1] + "-" + m[2] + "-" + m[3];
+      }
+
       function snapDateToChartTradingDay(rawDate) {
-        const cleaned = typeof rawDate === "string" ? rawDate.trim() : "";
+        const cleaned = extractLeadingIsoDate(rawDate);
         if (!cleaned || !ISO_DATE_RE.test(cleaned)) {
           return { status: "UNDATED", snapped: null };
         }
@@ -2381,8 +2399,48 @@
         return { status: "OUT_OF_RANGE_FUTURE", snapped: null };
       }
 
-      function buildMissingMarkerMessage() {
-        return "특정 발생일이 없는 정량·상시 리스크(또는 차트 범위 외 근거)로 차트 마커가 없습니다.";
+      function resolveUnmappedReason(metaContext) {
+        const raw = metaContext && metaContext.rawItem ? metaContext.rawItem : null;
+        if (raw) {
+          if (metaContext.sourceKind === "UNMAPPED" && typeof raw.reason === "string" && raw.reason.trim()) {
+            return raw.reason.trim();
+          }
+          if (typeof raw.unmapped_reason === "string" && raw.unmapped_reason.trim()) {
+            return raw.unmapped_reason.trim();
+          }
+          const rawId = raw.event_id !== undefined && raw.event_id !== null ? String(raw.event_id).trim() : "";
+          if (rawId && state.unmappedById.has(rawId)) {
+            const unm = state.unmappedById.get(rawId);
+            if (unm && typeof unm.reason === "string" && unm.reason.trim()) {
+              return unm.reason.trim();
+            }
+          }
+          const snapInfo = snapDateToChartTradingDay(raw.original_date);
+          if (snapInfo.status === "OUT_OF_RANGE_PAST") {
+            return "OUT_OF_CHART_RANGE";
+          }
+          if (snapInfo.status === "OUT_OF_RANGE_FUTURE") {
+            return "FUTURE_NON_TRADING_DAY";
+          }
+        }
+        return "UNDATED";
+      }
+
+      function buildMissingMarkerMessage(metaContext) {
+        const reason = resolveUnmappedReason(metaContext);
+        const raw = metaContext && metaContext.rawItem ? metaContext.rawItem : null;
+        const hasExternalUrl = Boolean(raw && sanitizeHttpUrl(raw.url));
+
+        if (reason === "OUT_OF_CHART_RANGE") {
+          return "차트 조회 시작일 이전의 과거 근거 자료(차트 범위 외)로 차트 마커가 없습니다.";
+        }
+        if (reason === "FUTURE_NON_TRADING_DAY") {
+          return "차트 마지막 거래일 이후 발생한 비거래일 최신 근거(직후 거래일 미도래)로 아직 차트 마커가 생성되지 않았습니다.";
+        }
+        if (hasExternalUrl) {
+          return "최초 발생일(ET)이 확인되지 않은 근거 자료로 차트 마커 없이 미매핑 근거에 분류되었습니다.";
+        }
+        return "특정 발생일과 외부 기사 링크가 없는 정량 재무 스냅샷 기반 상시 리스크로 차트 마커가 없습니다.";
       }
 
       function scrollChartToDate(isoDate) {
@@ -2446,18 +2504,26 @@
         cardEl.classList.add("card-highlight-pulse");
 
         let targetId = linkedEventId ? String(linkedEventId).trim() : "";
-        if (
-          (!targetId || !state.eventsById.has(targetId)) &&
-          metaContext &&
-          metaContext.rawItem &&
-          metaContext.sourceKind !== "UNMAPPED"
-        ) {
+        const rawItem = metaContext && metaContext.rawItem ? metaContext.rawItem : null;
+        const explicitRawId =
+          rawItem && rawItem.event_id !== undefined && rawItem.event_id !== null
+            ? String(rawItem.event_id).trim()
+            : "";
+        const isExplicitlyUnmapped = Boolean(
+          (metaContext && metaContext.sourceKind === "UNMAPPED") ||
+          (rawItem && typeof rawItem.unmapped_reason === "string" && rawItem.unmapped_reason.trim()) ||
+          (explicitRawId && state.unmappedById.has(explicitRawId))
+        );
+
+        if (!isExplicitlyUnmapped && (!targetId || !state.eventsById.has(targetId)) && rawItem) {
           const liveEvents = Array.from(state.eventsById.values());
           targetId = findMatchingChartEventId(
-            metaContext.rawItem,
+            rawItem,
             liveEvents,
             metaContext.preferredFilterKey || ""
           );
+        } else if (isExplicitlyUnmapped) {
+          targetId = "";
         }
 
         if (targetId && state.eventsById.has(targetId)) {
@@ -2701,18 +2767,39 @@
         if (!item || !Array.isArray(sortedEvents) || sortedEvents.length === 0) {
           return "";
         }
-        if (item.event_id !== undefined && item.event_id !== null) {
-          const directId = String(item.event_id).trim();
-          if (directId && sortedEvents.some((ev) => String(ev.event_id || "").trim() === directId)) {
+        // Priority 1: Explicit 1:1 event_id / unmapped_reason linkage (new schema)
+        const directId =
+          item.event_id !== undefined && item.event_id !== null ? String(item.event_id).trim() : "";
+        const explicitUnmappedReason =
+          typeof item.unmapped_reason === "string" ? item.unmapped_reason.trim() : "";
+
+        if (directId) {
+          if (sortedEvents.some((ev) => String(ev.event_id || "").trim() === directId)) {
             return directId;
           }
+          if (state.unmappedById.has(directId) || explicitUnmappedReason) {
+            return "";
+          }
+        }
+        if (explicitUnmappedReason) {
+          return "";
         }
 
+        // Priority 2: Legacy BigQuery cached JSON fallback (when event_id is absent)
         const itemUrl = normalizeUrlForMatch(item.url);
-        const rawDate = typeof item.original_date === "string" ? item.original_date.trim() : "";
+        const rawDate = extractLeadingIsoDate(item.original_date);
         const snapInfo = snapDateToChartTradingDay(rawDate);
         const snappedTarget = snapInfo.snapped;
         const itemLabel = item.label || "";
+
+        // Never jump out-of-range or URL-less undated legacy items onto unrelated markers
+        if (
+          snapInfo.status === "OUT_OF_RANGE_PAST" ||
+          snapInfo.status === "OUT_OF_RANGE_FUTURE" ||
+          (!rawDate && !itemUrl)
+        ) {
+          return "";
+        }
 
         const dateMatches = (ev) => {
           if (!rawDate) return false;
@@ -2733,9 +2820,11 @@
                 return String(ev.event_id || "");
               }
             }
-            for (const ev of pool) {
-              if (normalizeUrlForMatch(ev.url) === itemUrl) {
-                return String(ev.event_id || "");
+            if (!rawDate) {
+              for (const ev of pool) {
+                if (normalizeUrlForMatch(ev.url) === itemUrl) {
+                  return String(ev.event_id || "");
+                }
               }
             }
           }
@@ -2758,19 +2847,6 @@
               if (snapInfo.status === "IN_RANGE" && bestEv) {
                 return String(bestEv.event_id || "");
               }
-            }
-          } else {
-            let bestUndated = null;
-            let bestScore = 0;
-            for (const ev of pool) {
-              const score = labelSimilarityScore(ev.label, itemLabel);
-              if (score > bestScore) {
-                bestScore = score;
-                bestUndated = ev;
-              }
-            }
-            if (bestUndated && bestScore >= 0.65) {
-              return String(bestUndated.event_id || "");
             }
           }
           return "";
@@ -2803,6 +2879,8 @@
             summary: r.summary || "",
             url: r.url || null,
             event_type: "OFFICIAL_RISK",
+            event_id: r.event_id || null,
+            unmapped_reason: r.unmapped_reason || null,
             linkedEventId: linkedId,
           });
         }
@@ -2816,10 +2894,11 @@
           const evUrl = normalizeUrlForMatch(ev.url);
           const evOrig = ev.original_date || null;
           const evSnapped = ev.snapped_date || null;
-          const evId = isOnChart ? String(ev.event_id || "") : "";
+          const rawEvId = ev.event_id !== undefined && ev.event_id !== null ? String(ev.event_id).trim() : "";
+          const chartEvId = isOnChart ? rawEvId : "";
 
           const matchIdx = unified.findIndex((existing) => {
-            if (evId && existing.linkedEventId === evId) {
+            if (rawEvId && (existing.event_id === rawEvId || existing.linkedEventId === rawEvId)) {
               return true;
             }
             if (evUrl && normalizeUrlForMatch(existing.url) === evUrl) {
@@ -2830,13 +2909,19 @@
               ((evOrig && existing.original_date === evOrig) ||
                 (evSnapped && existing.original_date === evSnapped))
             );
-            return (sameDate || !existing.original_date || !evOrig) && labelsOverlap(existing.label, ev.label);
+            return (sameDate || (!existing.original_date && !evOrig)) && labelsOverlap(existing.label, ev.label);
           });
 
           if (matchIdx >= 0) {
             const target = unified[matchIdx];
-            if (!target.linkedEventId && evId) {
-              target.linkedEventId = evId;
+            if (!target.event_id && rawEvId) {
+              target.event_id = rawEvId;
+            }
+            if (!target.linkedEventId && chartEvId) {
+              target.linkedEventId = chartEvId;
+            }
+            if (!isOnChart && !target.unmapped_reason && ev.reason) {
+              target.unmapped_reason = ev.reason;
             }
             if (!target.url && evUrl) {
               target.url = evUrl;
@@ -2859,7 +2944,9 @@
                 : "차트 미매핑 근거에서 식별된 악재/오버행 이벤트입니다."),
             url: evUrl || null,
             event_type: ev.event_type || "OFFICIAL_RISK",
-            linkedEventId: evId,
+            event_id: rawEvId || null,
+            unmapped_reason: isOnChart ? null : ev.reason || "UNDATED",
+            linkedEventId: chartEvId,
           });
         };
 
@@ -3001,6 +3088,7 @@
           const meta = getEventMeta(item.event_type);
           const linkedEventId = findMatchingChartEventId(item, sortedEvents, meta.filterKey);
           const card = document.createElement("article");
+          card.dataset.linkedEventId = linkedEventId || (item.event_id ? String(item.event_id) : "");
           card.className = "rounded-lg surface-subtle p-3.5 space-y-2 transition cursor-pointer hover:border-[var(--border-strong)] border border-transparent";
           card.addEventListener("click", (domEvent) =>
             handleEvidenceCardClick(card, linkedEventId, domEvent, {
@@ -3070,6 +3158,7 @@
                 : "bg-amber-500/10 border-amber-600/30 text-amber-800 dark:text-amber-300";
 
           const card = document.createElement("article");
+          card.dataset.linkedEventId = risk.linkedEventId || (risk.event_id ? String(risk.event_id) : "");
           card.className = "rounded-lg surface-subtle p-3.5 space-y-2 transition cursor-pointer hover:border-[var(--border-strong)] border border-transparent";
           card.addEventListener("click", (domEvent) =>
             handleEvidenceCardClick(card, risk.linkedEventId || "", domEvent, {
@@ -3161,6 +3250,9 @@
           const evMeta = getEventMeta(item.event_type);
 
           const card = document.createElement("article");
+          if (item.event_id) {
+            card.dataset.unmappedId = String(item.event_id);
+          }
           card.className = "rounded-lg surface-subtle p-3.5 space-y-2 transition cursor-pointer hover:border-[var(--border-strong)] border border-transparent";
           card.addEventListener("click", (domEvent) =>
             handleEvidenceCardClick(card, "", domEvent, {
@@ -3209,6 +3301,10 @@
             linkWrap.className = "pt-1";
             linkWrap.appendChild(createSafeExternalLink(item.url, "검증된 원문 출처 ↗"));
             card.appendChild(linkWrap);
+          } else {
+            card.appendChild(
+              createElementWithText("div", "text-[11px] text-muted", "외부 기사 링크 없음 (정량 재무 스냅샷 기반 감사)")
+            );
           }
 
           el.unmappedList.appendChild(card);
@@ -3295,6 +3391,17 @@
         const catalysts = result && Array.isArray(result.catalysts) ? result.catalysts : [];
         const risks = result && Array.isArray(result.risks) ? result.risks : [];
         const unmapped = result && Array.isArray(result.unmapped_evidences) ? result.unmapped_evidences : [];
+
+        state.unmappedById.clear();
+        for (const uItem of unmapped) {
+          if (uItem && uItem.event_id !== undefined && uItem.event_id !== null) {
+            const uid = String(uItem.event_id).trim();
+            if (uid) {
+              state.unmappedById.set(uid, uItem);
+            }
+          }
+        }
+
         const unifiedRisks = buildUnifiedRiskItems(risks, sortedEvents, unmapped);
 
         renderEventCards(sortedEvents);
