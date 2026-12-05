@@ -1161,6 +1161,7 @@
         analysisState: "IDLE", // IDLE | ANALYZING_SSE | COMPLETED | EMPTY_EVIDENCE | STAGE2_ERROR
         requestSeq: 0,
         activeTicker: "",
+        quantSnapshot: null,
         activeAbortController: null,
         activeEventSource: null,
         chart: null,
@@ -1754,6 +1755,7 @@
           state.highlightTimer = null;
         }
         state.activeTicker = "";
+        state.quantSnapshot = null;
         state.normalizedBars = [];
         state.candleCount = 0;
         state.window60Start = "";
@@ -1900,6 +1902,7 @@
       }
 
       function renderQuantSnapshot(ticker, snapshot) {
+        state.quantSnapshot = snapshot && typeof snapshot === "object" ? snapshot : null;
         el.activeTickerHeading.textContent = ticker;
 
         // Reset Stage 2 header badges and summary state until stream finishes
@@ -2865,12 +2868,72 @@
         return searchPool(sortedEvents);
       }
 
+      function isQuantSnapshotRisk(risk) {
+        if (!risk || typeof risk !== "object") {
+          return false;
+        }
+        if (String(risk.source_type || "").toUpperCase() === "QUANT_SNAPSHOT") {
+          return true;
+        }
+        return !risk.url && String(risk.category || "").toUpperCase() === "FINANCIAL_RISK";
+      }
+
+      function buildQuantSnapshotChips(snapshot) {
+        const wrapper = document.createElement("div");
+        wrapper.className = "pt-1.5 border-t hairline-divider space-y-1.5";
+        wrapper.setAttribute("data-quant-chips", "true");
+
+        wrapper.appendChild(
+          createElementWithText(
+            "div",
+            "text-[11px] font-medium text-muted",
+            "1단계 정량 재무 스냅샷 원본 근거"
+          )
+        );
+
+        const chipsRow = document.createElement("div");
+        chipsRow.className = "flex flex-wrap items-center gap-1.5";
+
+        const metrics = [
+          { label: "시가총액", value: snapshot ? snapshot.market_cap : null },
+          { label: "현금성 자산", value: snapshot ? snapshot.cash : null },
+          { label: "총부채", value: snapshot ? snapshot.debt : null },
+          { label: "최근 분기 순이익", value: snapshot ? snapshot.net_income : null },
+        ];
+
+        for (const metric of metrics) {
+          const hasVal = isValidNumber(metric.value);
+          const formatted = hasVal ? formatCompactUSD(metric.value) : MISSING_LABEL;
+          const chip = document.createElement("span");
+          chip.className =
+            "inline-flex items-center gap-1 rounded-md border hairline-divider px-2 py-0.5 text-[11px] tabular-nums";
+          chip.style.backgroundColor = "var(--bg-surface)";
+          chip.appendChild(createElementWithText("span", "text-muted", metric.label));
+          chip.appendChild(
+            createElementWithText(
+              "span",
+              hasVal ? "font-semibold text-primary" : "text-muted",
+              formatted
+            )
+          );
+          chipsRow.appendChild(chip);
+        }
+
+        wrapper.appendChild(chipsRow);
+        return wrapper;
+      }
+
       function buildUnifiedRiskItems(rawRisks, sortedEvents, unmappedList) {
         const unified = [];
         const baseRisks = Array.isArray(rawRisks) ? rawRisks : [];
         for (const r of baseRisks) {
           if (!r) continue;
           const linkedId = findMatchingChartEventId(r, sortedEvents, "OFFICIAL_RISK");
+          const inferredSourceType =
+            r.source_type ||
+            (!r.url && String(r.category || "").toUpperCase() === "FINANCIAL_RISK"
+              ? "QUANT_SNAPSHOT"
+              : "EXTERNAL");
           unified.push({
             category: r.category || "RISK",
             severity: r.severity || "MODERATE",
@@ -2878,6 +2941,7 @@
             label: r.label || "",
             summary: r.summary || "",
             url: r.url || null,
+            source_type: inferredSourceType,
             event_type: "OFFICIAL_RISK",
             event_id: r.event_id || null,
             unmapped_reason: r.unmapped_reason || null,
@@ -3149,6 +3213,7 @@
         }
 
         for (const risk of items) {
+          const isQuant = isQuantSnapshotRisk(risk);
           const severity = String(risk.severity || "MODERATE").toUpperCase();
           const sevClass =
             severity === "HIGH"
@@ -3158,28 +3223,45 @@
                 : "bg-amber-500/10 border-amber-600/30 text-amber-800 dark:text-amber-300";
 
           const card = document.createElement("article");
-          card.dataset.linkedEventId = risk.linkedEventId || (risk.event_id ? String(risk.event_id) : "");
-          card.className = "rounded-lg surface-subtle p-3.5 space-y-2 transition cursor-pointer hover:border-[var(--border-strong)] border border-transparent";
-          card.addEventListener("click", (domEvent) =>
-            handleEvidenceCardClick(card, risk.linkedEventId || "", domEvent, {
-              sourceKind: "RISK",
-              rawItem: risk,
-              preferredFilterKey: "OFFICIAL_RISK",
-            })
-          );
+          if (isQuant) {
+            card.dataset.sourceType = "QUANT_SNAPSHOT";
+            card.className = "rounded-lg surface-subtle p-3.5 space-y-2 border border-transparent";
+          } else {
+            card.dataset.sourceType = "EXTERNAL";
+            card.dataset.linkedEventId = risk.linkedEventId || (risk.event_id ? String(risk.event_id) : "");
+            card.className =
+              "rounded-lg surface-subtle p-3.5 space-y-2 transition cursor-pointer hover:border-[var(--border-strong)] border border-transparent";
+            card.addEventListener("click", (domEvent) =>
+              handleEvidenceCardClick(card, risk.linkedEventId || "", domEvent, {
+                sourceKind: "RISK",
+                rawItem: risk,
+                preferredFilterKey: "OFFICIAL_RISK",
+              })
+            );
+          }
 
           const header = document.createElement("div");
           header.className = "flex flex-wrap items-center justify-between gap-2";
 
           const leftTags = document.createElement("div");
           leftTags.className = "flex flex-wrap items-center gap-1.5";
-          leftTags.appendChild(
-            createElementWithText(
-              "span",
-              "text-[11px] font-semibold px-2 py-0.5 rounded-md border badge-risk",
-              "악재/오버행"
-            )
-          );
+          if (isQuant) {
+            leftTags.appendChild(
+              createElementWithText(
+                "span",
+                "text-[11px] font-semibold px-2 py-0.5 rounded-md border bg-sky-500/10 border-sky-600/30 text-sky-800 dark:text-sky-300",
+                "정량 재무"
+              )
+            );
+          } else {
+            leftTags.appendChild(
+              createElementWithText(
+                "span",
+                "text-[11px] font-semibold px-2 py-0.5 rounded-md border badge-risk",
+                "악재/오버행"
+              )
+            );
+          }
           leftTags.appendChild(
             createElementWithText(
               "span",
@@ -3200,7 +3282,7 @@
             createElementWithText(
               "span",
               "text-[11px] text-muted tabular-nums",
-              risk.original_date ? "ET " + risk.original_date : "정량/상시 점검"
+              !isQuant && risk.original_date ? "ET " + risk.original_date : "정량/상시 점검"
             )
           );
 
@@ -3210,14 +3292,16 @@
             createElementWithText("p", "text-xs text-secondary leading-relaxed", risk.summary || "")
           );
 
-          if (risk.url) {
+          if (isQuant) {
+            card.appendChild(buildQuantSnapshotChips(state.quantSnapshot));
+          } else if (risk.url) {
             const linkWrap = document.createElement("div");
             linkWrap.className = "pt-1";
             linkWrap.appendChild(createSafeExternalLink(risk.url, "검증된 리스크 출처 ↗"));
             card.appendChild(linkWrap);
           } else {
             card.appendChild(
-              createElementWithText("div", "text-[11px] text-muted", "외부 기사 링크 없음 (정량 재무 스냅샷 기반 감사)")
+              createElementWithText("div", "text-[11px] text-muted", "외부 기사 링크 없음")
             );
           }
 
@@ -3674,6 +3758,13 @@
           if (!response.ok) {
             const code = payload && payload.code ? payload.code : "HTTP_" + response.status;
             const msg = payload && payload.message ? payload.message : "메트릭 조회에 실패했습니다.";
+            if (code === "BQ_AUTH_EXPIRED") {
+              el.metricsStatusBadge.textContent = "인증 만료";
+              el.metricsContent.replaceChildren(
+                createElementWithText("p", "text-amber-700 dark:text-amber-300", msg)
+              );
+              return;
+            }
             el.metricsStatusBadge.textContent = code;
             el.metricsContent.replaceChildren(
               createElementWithText("p", "text-amber-700 dark:text-amber-300", "[" + code + "] " + msg)

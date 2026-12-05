@@ -504,9 +504,10 @@ def _clean_and_deduplicate_source_risks(
     *,
     allowed_urls: set[str] | None = None,
 ) -> list[RiskItem]:
-    """원본 risks의 URL 검증·날짜 정규화 및 선행 중복 정리를 수행한다."""
+    """원본 risks의 URL 검증·source_type 확정·날짜 정규화 및 선행 중복 정리를 수행한다."""
     cleaned: list[RiskItem] = []
     for risk in risks:
+        normalized_category = risk.category.strip().upper()
         raw_url = risk.url.strip() if isinstance(risk.url, str) and risk.url.strip() else None
         if raw_url is not None:
             if not raw_url.startswith(("http://", "https://")):
@@ -514,7 +515,7 @@ def _clean_and_deduplicate_source_risks(
                     format_log_error(
                         "orchestrator",
                         "InvalidRiskUrlCleared",
-                        f"Risk 비유효 URL 제거(정량 리스크 전환): {raw_url!r}",
+                        f"Risk 비유효 URL 차단: category={normalized_category}, url={raw_url!r}",
                     )
                 )
                 raw_url = None
@@ -523,18 +524,33 @@ def _clean_and_deduplicate_source_risks(
                     format_log_error(
                         "orchestrator",
                         "UnverifiedUrlBlocked",
-                        f"Risk 미검증 URL 제거(정량 리스크 전환): {raw_url}",
+                        f"Risk 미검증 URL 차단: category={normalized_category}, url={raw_url}",
                     )
                 )
                 raw_url = None
 
-        # 외부 기사 URL이 없는 정량 스냅샷 상시 점검 항목은 original_date=None으로 통일
-        norm_date = normalize_to_et_date(risk.original_date) if raw_url is not None else None
+        if raw_url is None:
+            if normalized_category != "FINANCIAL_RISK":
+                logger.warning(
+                    format_log_error(
+                        "orchestrator",
+                        "UnverifiedExternalRiskDropped",
+                        f"URL 미보유 외부 사건 리스크 폐기: category={normalized_category}, label={risk.label!r}",
+                    )
+                )
+                continue
+            resolved_source_type = "QUANT_SNAPSHOT"
+            norm_date = None
+        else:
+            resolved_source_type = "EXTERNAL"
+            norm_date = normalize_to_et_date(risk.original_date)
+
         normalized_risk = risk.model_copy(
             update={
-                "category": risk.category.strip(),
+                "category": normalized_category,
                 "original_date": norm_date,
                 "url": raw_url,
+                "source_type": resolved_source_type,
                 "label": risk.label.strip(),
                 "summary": risk.summary.strip(),
                 "event_id": None,
@@ -544,7 +560,7 @@ def _clean_and_deduplicate_source_risks(
 
         matched_idx: int | None = None
         for idx, existing in enumerate(cleaned):
-            same_cat = existing.category.strip().upper() == normalized_risk.category.strip().upper()
+            same_cat = existing.category.strip().upper() == normalized_category
             same_date = existing.original_date == normalized_risk.original_date
             if same_date and same_cat and _is_similar_event_label(
                 existing.label, normalized_risk.label, threshold=0.65
@@ -568,8 +584,13 @@ def _clean_and_deduplicate_source_risks(
         if incoming_wins:
             merged_url = normalized_risk.url or existing.url
             merged_date = normalized_risk.original_date if merged_url else None
+            merged_source_type = "EXTERNAL" if merged_url else "QUANT_SNAPSHOT"
             cleaned[matched_idx] = normalized_risk.model_copy(
-                update={"url": merged_url, "original_date": merged_date}
+                update={
+                    "url": merged_url,
+                    "original_date": merged_date,
+                    "source_type": merged_source_type,
+                }
             )
 
     return cleaned
@@ -974,10 +995,21 @@ def _ensure_partition_links_on_cached_result(result: AnalysisResult) -> Analysis
 
     repaired_risks: list[RiskItem] = []
     for risk in result.risks:
+        normalized_cat = risk.category.strip().upper()
         clean_url = risk.url.strip() if isinstance(risk.url, str) and risk.url.strip() else None
+        is_quant = clean_url is None and normalized_cat == "FINANCIAL_RISK"
+        resolved_source_type = "QUANT_SNAPSHOT" if is_quant else "EXTERNAL"
         norm_date = normalize_to_et_date(risk.original_date) if clean_url else None
         if risk.event_id:
-            repaired_risks.append(risk.model_copy(update={"original_date": norm_date, "url": clean_url}))
+            repaired_risks.append(
+                risk.model_copy(
+                    update={
+                        "original_date": norm_date,
+                        "url": clean_url,
+                        "source_type": resolved_source_type,
+                    }
+                )
+            )
             continue
         matched_chart_id = _find_chart_match(
             is_risk=True,
@@ -991,6 +1023,7 @@ def _ensure_partition_links_on_cached_result(result: AnalysisResult) -> Analysis
                     update={
                         "original_date": norm_date,
                         "url": clean_url,
+                        "source_type": "EXTERNAL",
                         "event_id": matched_chart_id,
                         "unmapped_reason": None,
                     }
@@ -1009,6 +1042,7 @@ def _ensure_partition_links_on_cached_result(result: AnalysisResult) -> Analysis
                     update={
                         "original_date": norm_date,
                         "url": clean_url,
+                        "source_type": resolved_source_type,
                         "event_id": uid,
                         "unmapped_reason": reason,
                     }

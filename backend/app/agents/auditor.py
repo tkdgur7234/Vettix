@@ -46,7 +46,7 @@ AUDITOR_SYSTEM_INSTRUCTION = """당신은 미국 주식(NYSE/NASDAQ)의 재료 �
 1. 매수/매도 권유, 목표주가 제시, 확정적 수익 보장 등 투자 자문 표현을 절대 사용하지 마세요. 오직 재료 확인 여부와 리스크 등급(LOW, MODERATE, HIGH_RISK, SPECULATIVE)만 판단하세요.
 2. 입력 [정량 스냅샷]에서 '데이터 확인 불가'로 표시된 필드는 절대 0으로 해석하거나 임의의 숫자를 지어내지 마세요.
 3. 유상증자(offering/ATM), S-3 선반등록, 전환사채(convertible notes), 워런트(warrants), 주식병합(reverse split), SEC/DOJ 조사·집단소송, CEO·임원 사임, 수출 통제, 현금 대비 과도한 부채, 지속 적자 등 오버행·규제·펀더멘털 리스크를 중점 점검하세요.
-4. 외부 뉴스·공시 근거가 있는 리스크 항목은 반드시 [수집된 근거 목록]의 실존 evidence_id(G-* 또는 N-*)만 기입하세요. 정량 스냅샷 자체의 재무 구조 리스크로 외부 기사가 없는 경우에만 evidence_id를 null로 두세요.
+4. 외부 뉴스·공시 근거가 있는 리스크 항목(LEGAL_REGULATORY, OVERHANG_DILUTION, CONTRADICTION 등)은 반드시 [수집된 근거 목록]의 실존 evidence_id(G-* 또는 N-*)만 기입하세요. category="FINANCIAL_RISK"이면서 정량 스냅샷 자체의 재무 구조 리스크로 외부 기사가 없는 경우에만 evidence_id를 null로 두세요.
 5. 공식 재료(OFFICIAL)가 없거나 근거가 빈약하여 추가 공시·IR 확인이 필요하면 needs_reinvestigation=true로 설정하고, 구체적인 후속 검증 질문(reinvestigation_question)을 작성하세요.
 6. 후속 보도일이나 재인용 기사 발행일이 아닌, 해당 사건의 **최초 공시·발표일**(미국 동부시간 ET 기준 'YYYY-MM-DD') 기준으로 original_date를 기입하고 불명확하면 null로 두세요.
 7. [100% 한국어 출력 강제] summary_lines, label, summary의 모든 문장은 반드시 자연스러운 한국어로만 작성하세요(영문 문장·영문 헤드라인 복붙 금지). summary_lines는 핵심 2~3줄, risks는 중요도 순 최대 4건으로 간결하게 작성하세요."""
@@ -341,8 +341,10 @@ def verify_and_inject_evidence_urls(
     seen_risk_keys: set[tuple[str, str, str | None]] = set()
 
     for risk in audit_output.risks:
+        normalized_category = risk.category.strip().upper()
         resolved_url: str | None = None
         resolved_date = risk.original_date
+        resolved_source_type: Literal["EXTERNAL", "QUANT_SNAPSHOT"] = "EXTERNAL"
 
         if risk.evidence_id is not None and risk.evidence_id.strip():
             eid = risk.evidence_id.strip().upper()
@@ -353,27 +355,43 @@ def verify_and_inject_evidence_urls(
                     format_log_error(
                         "auditor",
                         "InvalidEvidenceId",
-                        f"Risk 미존재 evidence_id 폐기: eid={eid!r}, label={risk.label!r}",
+                        f"Risk 미존재 evidence_id 폐기: eid={eid!r}, category={normalized_category}, label={risk.label!r}",
                     )
                 )
                 continue
             resolved_url = entry.url
+            resolved_source_type = "EXTERNAL"
             if not resolved_date:
                 resolved_date = entry.published_at_et
+        else:
+            if normalized_category != "FINANCIAL_RISK":
+                rejected_risk_ids.append(f"<MISSING_EID:{normalized_category}>")
+                logger.warning(
+                    format_log_error(
+                        "auditor",
+                        "MissingRiskEvidenceId",
+                        f"외부 사건 리스크에 evidence_id 누락(폐기): category={normalized_category}, label={risk.label!r}",
+                    )
+                )
+                continue
+            resolved_url = None
+            resolved_date = None
+            resolved_source_type = "QUANT_SNAPSHOT"
 
-        dedup_key = (risk.category.strip(), risk.label.strip(), resolved_url)
+        dedup_key = (normalized_category, risk.label.strip(), resolved_url)
         if dedup_key in seen_risk_keys:
             continue
         seen_risk_keys.add(dedup_key)
 
         verified_risks.append(
             RiskItem(
-                category=risk.category.strip(),
+                category=normalized_category,
                 severity=risk.severity,
                 original_date=resolved_date,
                 label=risk.label.strip(),
                 summary=risk.summary.strip(),
                 url=resolved_url,
+                source_type=resolved_source_type,
             )
         )
 

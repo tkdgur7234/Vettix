@@ -9,6 +9,7 @@ from pydantic import BaseModel, Field
 EventType = Literal["OFFICIAL", "ANALYST_MEDIA", "RUMOR_THEME", "OFFICIAL_RISK"]
 CatalystCategory = Literal["OFFICIAL", "ANALYST_MEDIA", "RUMOR_THEME"]
 RiskLevel = Literal["LOW", "MODERATE", "HIGH_RISK", "SPECULATIVE"]
+RiskSourceType = Literal["EXTERNAL", "QUANT_SNAPSHOT"]
 UnmappedReason = Literal["FUTURE_NON_TRADING_DAY", "OUT_OF_CHART_RANGE", "UNDATED"]
 AnalysisMode = Literal["default", "append", "refresh"]
 TrendingSource = Literal["screener", "fallback"]
@@ -186,6 +187,7 @@ class RiskItem(BaseModel):
     label: str
     summary: str
     url: str | None = None
+    source_type: RiskSourceType = "EXTERNAL"
     event_id: str | None = None
     unmapped_reason: UnmappedReason | None = None
 

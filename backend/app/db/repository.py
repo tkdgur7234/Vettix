@@ -11,6 +11,7 @@ from dataclasses import dataclass
 from datetime import datetime, timezone
 from typing import Any
 
+from google.auth.exceptions import DefaultCredentialsError, RefreshError
 from google.cloud import bigquery
 
 from backend.app.config import Settings, get_settings
@@ -21,10 +22,39 @@ from backend.app.db.bq_client import (
     ensure_dataset_and_tables,
     validate_bq_identifiers,
 )
-from backend.app.exceptions import MetricsQueryError, format_log_error
+from backend.app.exceptions import MetricsQueryError, VettixError, format_log_error
 from backend.app.schemas import MetricsResponse
 
 logger = logging.getLogger(__name__)
+
+BQ_AUTH_EXPIRED_CODE = "BQ_AUTH_EXPIRED"
+BQ_AUTH_EXPIRED_MESSAGE = (
+    "BigQuery 인증 토큰이 만료되었습니다. 로컬 환경에서는 'gcloud auth application-default login' 실행 후 서버를 재시작하세요."
+)
+
+
+def is_bq_auth_error(exc: BaseException) -> bool:
+    """예외 또는 예외 체인에 google.auth RefreshError / DefaultCredentialsError가 포함되었는지 확인한다."""
+    visited: set[int] = set()
+    curr: BaseException | None = exc
+    while curr is not None and id(curr) not in visited:
+        visited.add(id(curr))
+        if isinstance(curr, (RefreshError, DefaultCredentialsError)):
+            return True
+        curr = curr.__cause__ or curr.__context__
+    return False
+
+
+def _log_bq_auth_error(context: str, exc: BaseException) -> None:
+    """BigQuery 인증 만료/누락 오류를 RULES.md 표준 형식 '[repository] [RefreshError] [...]'으로 로깅한다."""
+    err_label = "RefreshError" if isinstance(exc, RefreshError) else type(exc).__name__
+    logger.error(
+        format_log_error(
+            "repository",
+            err_label,
+            f"{context}: {type(exc).__name__}: {exc}",
+        )
+    )
 
 
 @dataclass(frozen=True)
@@ -134,7 +164,13 @@ class BigQueryRepository:
                 )
                 return False
             return True
+        except (RefreshError, DefaultCredentialsError) as exc:
+            _log_bq_auth_error(f"table={self._stock_audits_table_id} insert_stock_audit", exc)
+            return False
         except Exception as exc:
+            if is_bq_auth_error(exc):
+                _log_bq_auth_error(f"table={self._stock_audits_table_id} insert_stock_audit", exc)
+                return False
             logger.error(
                 format_log_error(
                     "repository",
@@ -171,7 +207,13 @@ class BigQueryRepository:
                 )
                 return False
             return True
+        except (RefreshError, DefaultCredentialsError) as exc:
+            _log_bq_auth_error(f"table={self._agent_logs_table_id} insert_agent_log", exc)
+            return False
         except Exception as exc:
+            if is_bq_auth_error(exc):
+                _log_bq_auth_error(f"table={self._agent_logs_table_id} insert_agent_log", exc)
+                return False
             logger.error(
                 format_log_error(
                     "repository",
@@ -208,7 +250,21 @@ class BigQueryRepository:
                 location=self._settings.bq_location,
             ).result()
             return [dict(row.items()) for row in rows]
+        except (RefreshError, DefaultCredentialsError) as exc:
+            _log_bq_auth_error(f"최근 감사 이력 조회(ticker={ticker})", exc)
+            raise VettixError(
+                BQ_AUTH_EXPIRED_MESSAGE,
+                code=BQ_AUTH_EXPIRED_CODE,
+                http_status=503,
+            ) from exc
         except Exception as exc:
+            if is_bq_auth_error(exc):
+                _log_bq_auth_error(f"최근 감사 이력 조회(ticker={ticker})", exc)
+                raise VettixError(
+                    BQ_AUTH_EXPIRED_MESSAGE,
+                    code=BQ_AUTH_EXPIRED_CODE,
+                    http_status=503,
+                ) from exc
             logger.error(
                 format_log_error(
                     "repository",
@@ -265,7 +321,13 @@ class BigQueryRepository:
                     created_at_iso=_format_bq_timestamp_iso(row["created_at"]),
                 )
             return None
+        except (RefreshError, DefaultCredentialsError) as exc:
+            _log_bq_auth_error(f"24시간 캐시 조회(ticker={normalized_ticker}, ttl_hours={ttl_hours})", exc)
+            return None
         except Exception as exc:
+            if is_bq_auth_error(exc):
+                _log_bq_auth_error(f"24시간 캐시 조회(ticker={normalized_ticker}, ttl_hours={ttl_hours})", exc)
+                return None
             logger.error(
                 format_log_error(
                     "repository",
@@ -315,7 +377,13 @@ class BigQueryRepository:
                     created_at_iso=_format_bq_timestamp_iso(row["created_at"]),
                 )
             return None
+        except (RefreshError, DefaultCredentialsError) as exc:
+            _log_bq_auth_error(f"최신 누적 이력 조회(ticker={normalized_ticker})", exc)
+            return None
         except Exception as exc:
+            if is_bq_auth_error(exc):
+                _log_bq_auth_error(f"최신 누적 이력 조회(ticker={normalized_ticker})", exc)
+                return None
             logger.error(
                 format_log_error(
                     "repository",
@@ -390,7 +458,21 @@ class BigQueryRepository:
                 json_valid_rate=json_valid_rate,
                 reinvestigation_rate=reinvestigation_rate,
             )
+        except (RefreshError, DefaultCredentialsError) as exc:
+            _log_bq_auth_error("메트릭 집계 쿼리", exc)
+            raise VettixError(
+                BQ_AUTH_EXPIRED_MESSAGE,
+                code=BQ_AUTH_EXPIRED_CODE,
+                http_status=503,
+            ) from exc
         except Exception as exc:
+            if is_bq_auth_error(exc):
+                _log_bq_auth_error("메트릭 집계 쿼리", exc)
+                raise VettixError(
+                    BQ_AUTH_EXPIRED_MESSAGE,
+                    code=BQ_AUTH_EXPIRED_CODE,
+                    http_status=503,
+                ) from exc
             logger.error(
                 format_log_error(
                     "repository",
